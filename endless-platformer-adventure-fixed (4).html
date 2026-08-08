@@ -1,0 +1,4184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Pixel Runner - Endless Adventure</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: #1a1a2e;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    font-family: 'Courier New', monospace;
+  }
+  #gameWrap {
+    position: relative;
+    overflow: hidden;
+    box-shadow: 0 0 0 4px #2b2b40, 0 0 40px rgba(0,0,0,0.6);
+  }
+  /* Outer stage used only for the Fullscreen API. Outside of fullscreen
+     it's invisible to layout (display:contents) so #gameWrap behaves
+     exactly as before, centered by body's flex rules.
+     NOTE: browsers force the *actual* fullscreen element to
+     `display:block !important` (among other resets), so we do NOT rely
+     on flex/centering CSS on #fsStage itself - it's pointless, the
+     override wins. Instead #gameWrap is centered/scaled directly via
+     position:fixed + translate(-50%,-50%) in JS (see resizeGameWrap),
+     which works no matter what display mode the browser forces on its
+     fullscreen ancestor. */
+  #fsStage {
+    display: contents;
+  }
+  canvas {
+    display: block;
+    image-rendering: pixelated;
+  }
+  #hud {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    padding: 10px 16px;
+    box-sizing: border-box;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    color: #fff;
+    font-size: 16px;
+    font-weight: bold;
+    text-shadow: 2px 2px 0 rgba(0,0,0,0.5);
+    pointer-events: none;
+    letter-spacing: 1px;
+  }
+  #hud .hudLeft, #hud .hudRight { display: flex; flex-direction: column; gap: 4px; }
+  #hud .hudRight { align-items: flex-end; }
+  #heartsRow { font-size: 20px; letter-spacing: 3px; }
+  #coinScoreRow { font-size: 15px; opacity: 0.95; }
+  #biomeTag { font-size: 13px; padding: 3px 10px; border-radius: 10px; background: rgba(0,0,0,0.35); }
+  #distanceText { font-size: 14px; opacity: 0.9; }
+  #powerupRow { display: flex; gap: 6px; font-size: 12px; margin-top: 2px; }
+  .powerChip { background: rgba(0,0,0,0.4); padding: 2px 7px; border-radius: 8px; }
+  #comboText {
+    position: absolute; top: 78px; left: 50%; transform: translateX(-50%) scale(0.8);
+    color: #FFEB3B; font-size: 22px; font-weight: bold; text-shadow: 2px 2px 0 rgba(0,0,0,0.6);
+    opacity: 0; transition: opacity 0.15s, transform 0.15s; pointer-events: none;
+  }
+  #comboText.show { opacity: 1; transform: translateX(-50%) scale(1.1); }
+  #notifyBanner {
+    position: absolute; top: 40%; left: 50%; transform: translate(-50%, -60%);
+    color: #fff; text-align: center; opacity: 0; pointer-events: none;
+    transition: opacity 0.35s, transform 0.35s;
+  }
+  #notifyBanner.show { opacity: 1; transform: translate(-50%, -50%); }
+  #notifyBanner .nTitle { font-size: 30px; font-weight: bold; text-shadow: 3px 3px 0 rgba(0,0,0,0.6); letter-spacing: 2px; }
+  #notifyBanner .nSub { font-size: 14px; opacity: 0.9; margin-top: 4px; text-shadow: 2px 2px 0 rgba(0,0,0,0.5); max-width: 320px; }
+  #overlay {
+    display: none;
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(10, 10, 25, 0.82);
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    color: white;
+    text-align: center;
+  }
+  #overlay h1 {
+    font-size: 40px;
+    margin: 0 0 8px 0;
+    text-shadow: 3px 3px 0 #000;
+    letter-spacing: 2px;
+  }
+  #overlay p {
+    font-size: 14px;
+    margin: 3px 0;
+    opacity: 0.9;
+    line-height: 1.6;
+  }
+  #overlayBtns { margin-top: 18px; display: flex; gap: 10px; }
+  #overlayBtns button {
+    padding: 11px 22px;
+    font-size: 15px;
+    cursor: pointer;
+    border: none;
+    border-radius: 4px;
+    color: white;
+    font-weight: bold;
+    font-family: inherit;
+    letter-spacing: 1px;
+  }
+  #restartBtn { background: #43A047; }
+  #restartBtn:hover { background: #2e7d32; }
+  #continueBtn { background: #FB8C00; }
+  #continueBtn:hover { background: #e65100; }
+  #gameOverExitBtn { background: #546E7A; }
+  #gameOverExitBtn:hover { background: #37474F; }
+  /* ---------- Cinematic intro / animated main menu ---------- */
+  @keyframes pxBlink { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+  #loadingScreen {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    background: #05050a; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; color: #fff; z-index: 50;
+  }
+  #loadingTitle {
+    font-size: 22px; letter-spacing: 4px; text-shadow: 3px 3px 0 #000;
+    margin-bottom: 18px; opacity: 0.9;
+  }
+  #loadingBarTrack {
+    width: 220px; height: 10px; background: rgba(255,255,255,0.12);
+    border: 2px solid rgba(255,255,255,0.35); border-radius: 2px; overflow: hidden;
+  }
+  #loadingBarFill {
+    width: 0%; height: 100%; background: linear-gradient(90deg,#66BB6A,#AB47BC);
+    transition: width 0.65s steps(12);
+  }
+  #loadingLabel { margin-top: 10px; font-size: 11px; letter-spacing: 2px; opacity: 0.6; }
+
+  #cineBarTop, #cineBarBottom {
+    position: absolute; left: 0; width: 100%; height: 13%; background: #000;
+    z-index: 40; pointer-events: none; transition: transform 0.6s ease;
+  }
+  #cineBarTop { top: 0; transform: translateY(-100%); }
+  #cineBarBottom { bottom: 0; transform: translateY(100%); }
+  #cineBarTop.show, #cineBarBottom.show { transform: translateY(0); }
+
+  #cineClickCatcher { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 41; display: none; cursor: pointer; }
+
+  #skipHint {
+    position: absolute; bottom: 3%; right: 3%; color: #fff; font-size: 11px;
+    letter-spacing: 1.5px; opacity: 0; transition: opacity 0.4s; z-index: 42;
+    text-shadow: 2px 2px 0 rgba(0,0,0,0.6); pointer-events: none;
+  }
+  #skipHint.show { opacity: 0.75; animation: pxBlink 1.8s infinite; }
+
+  #logoScreen {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    z-index: 43; pointer-events: none; opacity: 0;
+  }
+  #logoScreen.show { opacity: 1; }
+  #gameLogo {
+    font-size: 44px; font-weight: bold; color: #fff; letter-spacing: 3px;
+    text-align: center; line-height: 1.25;
+    text-shadow: 4px 4px 0 #000, 0 0 24px rgba(255,213,79,0.55);
+    opacity: 0; transform: scale(0.6);
+    transition: opacity 0.5s ease, transform 0.5s cubic-bezier(.2,1.4,.4,1);
+  }
+  #logoScreen.show #gameLogo { opacity: 1; transform: scale(1); }
+  #gameLogo .logoSmall { font-size: 22px; color: #FFD54F; letter-spacing: 6px; }
+  #gameSubtitle {
+    margin-top: 10px; font-size: 13px; letter-spacing: 3px; color: #fff;
+    text-shadow: 2px 2px 0 rgba(0,0,0,0.7); opacity: 0; transition: opacity 0.6s ease 0.25s;
+  }
+  #logoScreen.showSub #gameSubtitle { opacity: 0.9; }
+
+  #mainMenu {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
+    padding-bottom: 6%; box-sizing: border-box; z-index: 44;
+    opacity: 0; pointer-events: none; transition: opacity 0.5s ease;
+  }
+  #mainMenu.show { opacity: 1; pointer-events: auto; }
+  #menuLogo {
+    font-size: 30px; font-weight: bold; color: #fff; letter-spacing: 2px;
+    text-shadow: 3px 3px 0 #000, 0 0 18px rgba(255,213,79,0.45); margin-bottom: 2px;
+  }
+  #menuTagline { font-size: 11px; letter-spacing: 3px; color: #FFD54F; text-shadow: 2px 2px 0 rgba(0,0,0,0.7); margin-bottom: 22px; }
+  #menuButtons { display: flex; flex-direction: column; gap: 10px; align-items: center; }
+  #menuBtnRow { display: flex; gap: 10px; }
+  .menuBtnHalf { min-width: 115px; padding: 11px 14px; font-size: 12px; }
+  .menuBtn {
+    min-width: 240px; padding: 11px 26px; font-size: 14px; letter-spacing: 1.5px;
+    cursor: pointer; border: 2px solid rgba(255,255,255,0.5); border-radius: 4px;
+    background: rgba(10,10,25,0.55); color: #fff; font-weight: bold; font-family: inherit;
+    text-shadow: 2px 2px 0 rgba(0,0,0,0.6); transition: transform 0.15s, background 0.15s, border-color 0.15s;
+  }
+  .menuBtn:hover { background: rgba(67,160,71,0.55); border-color: #FFD54F; transform: translateX(4px); }
+  #menuStartBtn { background: rgba(67,160,71,0.75); border-color: #FFD54F; font-size: 16px; padding: 13px 30px; box-shadow: 0 0 16px rgba(255,213,79,0.35); }
+  #menuStartBtn:hover { background: rgba(46,125,50,0.9); }
+  #menuFooter { margin-top: 16px; font-size: 10px; opacity: 0.55; color: #fff; text-shadow: 1px 1px 0 rgba(0,0,0,0.6); max-width: 480px; text-align: center; letter-spacing: 0.5px; }
+
+  /* Fullscreen button (pixel-art style, reuses .menuBtn base) */
+  .fsBtn { position: relative; overflow: hidden; }
+  .fsBtn:hover { box-shadow: 0 0 10px 2px rgba(255,213,79,0.55), inset 0 0 8px rgba(255,213,79,0.25); }
+  .fsBtn:active { transform: scale(0.94) translateX(0) !important; filter: brightness(1.15); }
+  .fsBtn.hidden { display: none !important; }
+  .fsBtn.active { border-color: #FFD54F; background: rgba(67,160,71,0.55); }
+
+  #abilityRow { display: flex; gap: 6px; margin-top: 4px; }
+  .abilityChip { background: rgba(0,0,0,0.4); padding: 2px 8px; border-radius: 8px; font-size: 12px; }
+  #bossBar {
+    position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
+    width: 60%; max-width: 460px; display: none; text-align: center; pointer-events: none;
+  }
+  #bossBar.show { display: block; }
+  #bossName { color: #fff; font-size: 13px; font-weight: bold; text-shadow: 2px 2px 0 rgba(0,0,0,0.6); letter-spacing: 1px; margin-bottom: 3px; }
+  #bossBarTrack { width: 100%; height: 12px; background: rgba(0,0,0,0.45); border: 2px solid rgba(255,255,255,0.5); border-radius: 6px; overflow: hidden; }
+  #bossBarFill { height: 100%; width: 100%; background: linear-gradient(90deg, #EF5350, #FF8A65); transition: width 0.15s; }
+  #dialogBanner {
+    position: absolute; bottom: 46px; left: 50%; transform: translateX(-50%);
+    max-width: 78%; background: rgba(10,10,25,0.78); border: 2px solid rgba(255,255,255,0.25);
+    border-radius: 10px; padding: 8px 16px; text-align: center; color: #fff;
+    opacity: 0; pointer-events: none; transition: opacity 0.3s;
+  }
+  #dialogBanner.show { opacity: 1; }
+  #dialogWho { font-size: 12px; font-weight: bold; opacity: 0.85; letter-spacing: 1px; margin-bottom: 2px; }
+  #dialogLine { font-size: 14px; line-height: 1.4; }
+  #xpRow { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 11px; opacity: 0.92; }
+  #xpBarTrack { width: 90px; height: 7px; background: rgba(0,0,0,0.4); border-radius: 4px; overflow: hidden; border: 1px solid rgba(255,255,255,0.3); }
+  #xpBarFill { height: 100%; width: 0%; background: linear-gradient(90deg,#AB47BC,#7E57C2); transition: width 0.2s; }
+  #journalHint {
+    position: absolute; bottom: 10px; right: 14px; color: #fff; font-size: 11px;
+    opacity: 0.55; text-shadow: 1px 1px 0 rgba(0,0,0,0.6); pointer-events: none; letter-spacing: 0.5px;
+  }
+  #journalOverlay {
+    display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    background: rgba(8,8,20,0.92); color: #fff; box-sizing: border-box; padding: 26px 34px;
+    overflow-y: auto; font-family: 'Courier New', monospace; z-index: 48;
+  }
+  #journalOverlay.show { display: block; }
+
+  #pauseBtn {
+    position: absolute; top: 10px; right: 10px; z-index: 46;
+    width: 32px; height: 32px; border-radius: 6px; background: rgba(0,0,0,0.45);
+    border: 2px solid rgba(255,255,255,0.4); color: #fff; font-size: 15px;
+    display: none; align-items: center; justify-content: center; cursor: pointer;
+    text-shadow: 1px 1px 0 rgba(0,0,0,0.6); user-select: none;
+  }
+  #pauseBtn.show { display: flex; }
+  #pauseBtn:hover { background: rgba(0,0,0,0.7); border-color: #FFD54F; }
+  #pauseOverlay {
+    display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    background: rgba(8,8,20,0.82); z-index: 47; flex-direction: column;
+    align-items: center; justify-content: center; color: #fff; text-align: center;
+  }
+  #pauseOverlay.show { display: flex; }
+  #pauseOverlay h1 { font-size: 30px; letter-spacing: 3px; text-shadow: 3px 3px 0 #000; margin-bottom: 20px; }
+  #pauseButtons { display: flex; flex-direction: column; gap: 10px; align-items: center; }
+  #journalOverlay h1 { font-size: 24px; letter-spacing: 2px; margin: 0 0 4px 0; text-shadow: 2px 2px 0 #000; }
+  #journalOverlay .jSub { opacity: 0.7; font-size: 12px; margin-bottom: 16px; }
+  .jSection { margin-bottom: 20px; }
+  .jSectionTitle { font-size: 13px; letter-spacing: 1.5px; opacity: 0.8; border-bottom: 1px solid rgba(255,255,255,0.2); padding-bottom: 4px; margin-bottom: 8px; }
+  .jMap { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+  .jNode {
+    padding: 8px 12px; border-radius: 8px; font-size: 13px; text-align: center;
+    border: 2px solid rgba(255,255,255,0.15); min-width: 92px;
+  }
+  .jNode .jNodeName { font-weight: bold; margin-bottom: 2px; }
+  .jNode .jNodeStatus { font-size: 10px; opacity: 0.85; }
+  .jNode.locked { opacity: 0.35; }
+  .jNode.current { border-color: #FFD54F; box-shadow: 0 0 10px rgba(255,213,79,0.5); }
+  .jNode.completed { border-color: #66BB6A; }
+  .jArrow { opacity: 0.4; font-size: 16px; }
+  .jStatGrid { display: flex; gap: 22px; flex-wrap: wrap; }
+  .jStat { font-size: 13px; }
+  .jStat b { font-size: 16px; display: block; }
+  .jClose { margin-top: 10px; opacity: 0.6; font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="fsStage">
+<div id="gameWrap">
+  <canvas id="game" width="960" height="540"></canvas>
+  <div id="hud">
+    <div class="hudLeft">
+      <div id="heartsRow"></div>
+      <div id="coinScoreRow"><span id="coinText">0</span> coins &nbsp;|&nbsp; Score <span id="scoreText">0</span></div>
+      <div id="powerupRow"></div>
+      <div id="xpRow"><span id="xpLevelText">Lv.1</span><div id="xpBarTrack"><div id="xpBarFill"></div></div></div>
+    </div>
+    <div class="hudRight">
+      <div id="biomeTag">🌳 Forest</div>
+      <div id="distanceText">Distance: 0m</div>
+      <div id="abilityRow"></div>
+    </div>
+  </div>
+  <div id="bossBar">
+    <div id="bossName"></div>
+    <div id="bossBarTrack"><div id="bossBarFill"></div></div>
+  </div>
+  <div id="comboText"></div>
+  <div id="notifyBanner"><div class="nTitle" id="notifyTitle"></div><div class="nSub" id="notifySub"></div></div>
+  <div id="dialogBanner"><div id="dialogWho"></div><div id="dialogLine"></div></div>
+  <div id="journalHint">📖 M &mdash; Journal &amp; Map</div>
+  <div id="pauseBtn" title="Pause">⏸</div>
+  <div id="pauseOverlay">
+    <h1>PAUSED</h1>
+    <div id="pauseButtons">
+      <button class="menuBtn" id="resumeBtn">▶ RESUME</button>
+      <button class="menuBtn" id="pauseJournalBtn">📖 JOURNAL &amp; MAP</button>
+      <button class="menuBtn fsBtn" id="pauseFullscreenBtn">⛶ FULLSCREEN</button>
+      <button class="menuBtn" id="exitToMenuBtn">🚪 EXIT TO MENU</button>
+    </div>
+  </div>
+  <div id="journalOverlay">
+    <h1>📖 ADVENTURE JOURNAL</h1>
+    <div class="jSub">Press M or Esc to close</div>
+    <div id="journalContent"></div>
+  </div>
+  <div id="overlay">
+    <h1>Game Over</h1>
+    <p id="statsText"></p>
+    <p id="statsText2"></p>
+    <p id="bestText"></p>
+    <div id="overlayBtns">
+      <button id="continueBtn" style="display:none;">Continue from Checkpoint</button>
+      <button id="restartBtn">Run Again</button>
+      <button id="gameOverExitBtn">🚪 Exit to Menu</button>
+    </div>
+  </div>
+  <div id="cineBarTop"></div>
+  <div id="cineBarBottom"></div>
+  <div id="skipHint">PRESS SPACE TO SKIP ▶</div>
+  <div id="cineClickCatcher"></div>
+  <div id="logoScreen">
+    <div id="gameLogo">PIXEL RUNNER<br><span class="logoSmall">ADVENTURE</span></div>
+    <div id="gameSubtitle">AN ENDLESS ADVENTURE</div>
+  </div>
+  <div id="mainMenu">
+    <div id="menuLogo">PIXEL RUNNER: ADVENTURE</div>
+    <div id="menuTagline">AN ENDLESS ADVENTURE</div>
+    <div id="menuButtons">
+      <button class="menuBtn" id="menuStartBtn">▶ START ADVENTURE</button>
+      <button class="menuBtn" id="menuJournalBtn">📖 JOURNAL &amp; MAP</button>
+      <button class="menuBtn" id="menuIntroBtn">🎬 WATCH INTRO</button>
+      <div id="menuBtnRow">
+        <button class="menuBtn menuBtnHalf" id="menuSoundBtn">🔊 SOUND: ON</button>
+        <button class="menuBtn menuBtnHalf fsBtn" id="menuFullscreenBtn">⛶ FULLSCREEN</button>
+      </div>
+    </div>
+    <div id="menuFooter">Arrow keys / A-D move &mdash; Space / W / Up jump &mdash; Shift dash (once unlocked)<br>Stomp enemies, grab coins &amp; power-ups, open chests, calm each land's guardian. Press <b>M</b> anytime for your journal &amp; world map.</div>
+  </div>
+  <div id="loadingScreen">
+    <div id="loadingTitle">PIXEL RUNNER</div>
+    <div id="loadingBarTrack"><div id="loadingBarFill"></div></div>
+    <div id="loadingLabel">LOADING WORLD...</div>
+  </div>
+</div>
+</div>
+<script>
+(function () {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+
+  const overlay = document.getElementById('overlay');
+  const statsText = document.getElementById('statsText');
+  const statsText2 = document.getElementById('statsText2');
+  const bestText = document.getElementById('bestText');
+  const restartBtn = document.getElementById('restartBtn');
+  const continueBtn = document.getElementById('continueBtn');
+  const gameOverExitBtn = document.getElementById('gameOverExitBtn');
+  const loadingScreen = document.getElementById('loadingScreen');
+  const loadingBarFill = document.getElementById('loadingBarFill');
+  const cineBarTop = document.getElementById('cineBarTop');
+  const cineBarBottom = document.getElementById('cineBarBottom');
+  const skipHint = document.getElementById('skipHint');
+  const cineClickCatcher = document.getElementById('cineClickCatcher');
+  const logoScreen = document.getElementById('logoScreen');
+  const mainMenu = document.getElementById('mainMenu');
+  const menuStartBtn = document.getElementById('menuStartBtn');
+  const menuJournalBtn = document.getElementById('menuJournalBtn');
+  const menuIntroBtn = document.getElementById('menuIntroBtn');
+  const menuSoundBtn = document.getElementById('menuSoundBtn');
+  const gameWrap = document.getElementById('gameWrap');
+  const menuFullscreenBtn = document.getElementById('menuFullscreenBtn');
+  const pauseFullscreenBtn = document.getElementById('pauseFullscreenBtn');
+  const hudEl = document.getElementById('hud');
+  const journalHintEl = document.getElementById('journalHint');
+  const pauseBtn = document.getElementById('pauseBtn');
+  const pauseOverlay = document.getElementById('pauseOverlay');
+  const resumeBtn = document.getElementById('resumeBtn');
+  const pauseJournalBtn = document.getElementById('pauseJournalBtn');
+  const exitToMenuBtn = document.getElementById('exitToMenuBtn');
+  const distanceText = document.getElementById('distanceText');
+  const coinText = document.getElementById('coinText');
+  const scoreText = document.getElementById('scoreText');
+  const heartsRow = document.getElementById('heartsRow');
+  const powerupRow = document.getElementById('powerupRow');
+  const biomeTag = document.getElementById('biomeTag');
+  const comboTextEl = document.getElementById('comboText');
+  const notifyBanner = document.getElementById('notifyBanner');
+  const notifyTitle = document.getElementById('notifyTitle');
+  const notifySub = document.getElementById('notifySub');
+  const abilityRow = document.getElementById('abilityRow');
+  const bossBar = document.getElementById('bossBar');
+  const bossName = document.getElementById('bossName');
+  const bossBarFill = document.getElementById('bossBarFill');
+  const dialogBanner = document.getElementById('dialogBanner');
+  const dialogWho = document.getElementById('dialogWho');
+  const dialogLine = document.getElementById('dialogLine');
+  const xpLevelText = document.getElementById('xpLevelText');
+  const xpBarFill = document.getElementById('xpBarFill');
+  const journalOverlay = document.getElementById('journalOverlay');
+  const journalContent = document.getElementById('journalContent');
+
+  // ---------------------------------------------------------------
+  // Seeded RNG (mulberry32) - deterministic per chunk index so each
+  // chunk is reproducible, but the base seed differs per playthrough
+  // ---------------------------------------------------------------
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function ri(rng, min, max) { return Math.floor(rng() * (max - min + 1)) + min; }
+  function chance(rng, p) { return rng() < p; }
+
+  // ---------------------------------------------------------------
+  // World constants
+  // ---------------------------------------------------------------
+  const TILE = 40;
+  const CHUNK_TILES = 20;
+  const CHUNK_WIDTH = TILE * CHUNK_TILES;
+  const GROUND_TOP_Y = 400; // world-space y of the top of the ground
+  const GRAVITY = 0.62;
+  const JUMP_STRENGTH = -13.5;
+  const MOVE_SPEED = 4.6;
+  const MAX_JUMP_GAP_TILES = 4; // physics-safe reachable gap width
+  const MAX_HEALTH = 3;
+  const CHUNKS_PER_BIOME = 22;
+  const CHECKPOINT_EVERY = 12;
+
+  let baseSeed = (Date.now() % 1e9);
+
+  // ---------------------------------------------------------------
+  // Biomes
+  // ---------------------------------------------------------------
+  const BIOMES = [
+    { key: 'forest', name: '🌳 Forest', sky: ['#4FC3F7', '#B3E5FC'], ground: '#5DBB4F', groundEdge: '#4CAF50', dirt: '#8D6E63', accent: '#388E3C', enemy: '#FB8C00', gapLabel: 'pit' },
+    { key: 'desert', name: '🏜️ Desert', sky: ['#FFD54F', '#FFF3C4'], ground: '#EDC373', groundEdge: '#E0B15C', dirt: '#C9974B', accent: '#D2691E', enemy: '#8D6E63', gapLabel: 'quicksand' },
+    { key: 'ice', name: '❄️ Frozen Lands', sky: ['#81D4FA', '#E1F5FE'], ground: '#E3F2FD', groundEdge: '#BBDEFB', dirt: '#90CAF9', accent: '#4FC3F7', enemy: '#4FC3F7', gapLabel: 'crevice' },
+    { key: 'volcano', name: '🌋 Volcanic Depths', sky: ['#4A1010', '#7A2E2E'], ground: '#3E2723', groundEdge: '#2b1c19', dirt: '#1B1B1B', accent: '#FF5722', enemy: '#E64A19', gapLabel: 'lava' },
+    { key: 'sky', name: '☁️ Sky World', sky: ['#1A237E', '#5C6BC0'], ground: '#CFD8DC', groundEdge: '#B0BEC5', dirt: '#90A4AE', accent: '#FFFFFF', enemy: '#7986CB', gapLabel: 'void' }
+  ];
+  function biomeIndexAt(chunkIndex) {
+    const cyc = ((chunkIndex % (CHUNKS_PER_BIOME * BIOMES.length)) + (CHUNKS_PER_BIOME * BIOMES.length)) % (CHUNKS_PER_BIOME * BIOMES.length);
+    return Math.floor(cyc / CHUNKS_PER_BIOME);
+  }
+  function biomeAt(chunkIndex) { return BIOMES[biomeIndexAt(chunkIndex)]; }
+  // A themed "biome" reused for dungeon rooms so all the existing
+  // ground/platform/pipe drawing code works unchanged inside dungeons.
+  const DUNGEON_BIOME = {
+    key: 'dungeon', name: '🏛️ Forgotten Vault', sky: ['#1a1025', '#2e1a3d'],
+    ground: '#4A3B5C', groundEdge: '#3A2D49', dirt: '#241a30', accent: '#BA68C8', enemy: '#7E57C2', gapLabel: 'chasm'
+  };
+  function hexToRgb(hex) {
+    const v = parseInt(hex.slice(1), 16);
+    return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+  }
+  function lerpColor(hexA, hexB, t) {
+    const a = hexToRgb(hexA), b = hexToRgb(hexB);
+    const r = Math.round(a[0] + (b[0] - a[0]) * t);
+    const g = Math.round(a[1] + (b[1] - a[1]) * t);
+    const bl = Math.round(a[2] + (b[2] - a[2]) * t);
+    return `rgb(${r},${g},${bl})`;
+  }
+  // returns { a: biome, b: biome, t: 0..1 } for smooth continuous blending by world x
+  function biomeBlendAtWorldX(wx) {
+    const chunkPos = wx / CHUNK_WIDTH;
+    const total = CHUNKS_PER_BIOME * BIOMES.length;
+    const cyc = ((chunkPos % total) + total) % total;
+    const idxF = cyc / CHUNKS_PER_BIOME;
+    const idx = Math.floor(idxF) % BIOMES.length;
+    const nextIdx = (idx + 1) % BIOMES.length;
+    const frac = idxF - Math.floor(idxF);
+    const transitionStart = 0.82;
+    let t = frac > transitionStart ? (frac - transitionStart) / (1 - transitionStart) : 0;
+    return { a: BIOMES[idx], b: BIOMES[nextIdx], t };
+  }
+
+  // ---------------------------------------------------------------
+  // Story: chapters, guardians (bosses), NPCs
+  // An ancient source of energy — the World Heart — has gone dark,
+  // and each region's guardian has grown restless guarding a shard
+  // of it. The player travels biome to biome, calming each guardian
+  // and piecing together what happened. Told in short lines only.
+  // ---------------------------------------------------------------
+  const CHAPTERS = [
+    { biome: 'forest', title: 'CHAPTER 1: The Beginning', blurb: 'The forest paths have gone quiet. Something is missing.' },
+    { biome: 'desert', title: 'CHAPTER 2: The Lost Desert', blurb: 'Old dunes hide older secrets.' },
+    { biome: 'ice', title: 'CHAPTER 3: Frozen Secrets', blurb: 'The cold here feels... deliberate.' },
+    { biome: 'volcano', title: 'CHAPTER 4: The Burning Mountain', blurb: 'The mountain remembers what the world forgot.' },
+    { biome: 'sky', title: 'CHAPTER 5: The Sky Realm', blurb: 'Above the clouds, the last shard waits.' }
+  ];
+  const FINAL_CHAPTER = { title: 'FINAL CHAPTER: The Unknown World', blurb: 'The shards are gathered. The world is changing again.' };
+
+  const GUARDIANS = {
+    forest: { name: 'Bramble Guardian', color: '#D84315', ability: 'doubleJump', abilityLabel: '🪽 Double Jump' },
+    desert: { name: 'Dune Guardian', color: '#D2691E', ability: 'dash', abilityLabel: '💨 Dash' },
+    ice: { name: 'Frost Guardian', color: '#4FC3F7', ability: null, abilityLabel: null },
+    volcano: { name: 'Cinder Guardian', color: '#FF5722', ability: null, abilityLabel: null },
+    sky: { name: 'Sky Guardian', color: '#7986CB', ability: null, abilityLabel: null }
+  };
+
+  // NPC personalities. line(ctx) returns a short line of dialogue,
+  // where ctx = { biomeKey, bossDefeated, hasDoubleJump, hasDash, loop }
+  const NPC_PERSONALITIES = [
+    {
+      key: 'explorer', icon: '🧭', name: 'Wandering Explorer',
+      line(ctx) {
+        if (!ctx.bossDefeated) return "Something huge lives further ahead... I can feel it.";
+        return "You actually calmed it?! The path feels lighter now.";
+      }
+    },
+    {
+      key: 'nervous', icon: '😬', name: 'Nervous Traveler',
+      line(ctx) {
+        if (!ctx.bossDefeated) return "I wouldn't go that way if I were you...";
+        return "Oh! You're the one who dealt with the guardian. Thank you.";
+      }
+    },
+    {
+      key: 'hunter', icon: '💰', name: 'Treasure Hunter',
+      line(ctx) {
+        return "Keep your eyes open — chests don't find themselves.";
+      }
+    },
+    {
+      key: 'mystic', icon: '🌙', name: 'Mysterious Wanderer',
+      line(ctx) {
+        if (ctx.loop > 0) return "You've come back around. The world remembers you.";
+        return "The old energy is fading, piece by piece. Find the shards.";
+      }
+    },
+    {
+      key: 'guide', icon: '🧑\u200d🦯', name: 'Old Guide',
+      line(ctx) {
+        if (ctx.hasDoubleJump || ctx.hasDash) return "New ground opens to those who've grown stronger. Look back sometime.";
+        return "Every guardian guards more than a path forward.";
+      }
+    },
+    {
+      key: 'adventurer', icon: '🗺️', name: 'Fellow Adventurer',
+      line(ctx) {
+        return "Race you to the next checkpoint!";
+      }
+    }
+  ];
+
+  // ---------------------------------------------------------------
+  // Collectible lore — short environmental-storytelling snippets,
+  // found on rare ancient tablets scattered per biome. Read one at a
+  // time via a notify banner; never a wall of text.
+  // ---------------------------------------------------------------
+  const LORE_TEXTS = {
+    forest: [
+      "The roots grow toward the mountain now. They never used to.",
+      "Someone carved a spiral here, long before the paths existed.",
+      "The first guardian slept here, before it began to wander."
+    ],
+    desert: [
+      "The dunes hide a road. The road leads somewhere buried.",
+      "Traders once crossed here in great numbers. Then they stopped.",
+      "The sand remembers the shape of a much larger structure."
+    ],
+    ice: [
+      "The frost here never melts, not even near fire.",
+      "A shard of the World Heart was hidden beneath this ice.",
+      "Something was sealed away here, carefully, on purpose."
+    ],
+    volcano: [
+      "The mountain does not rage without reason.",
+      "Ash covers an old settlement. No one speaks of why it was left.",
+      "The Cinder Guardian was not always a guardian."
+    ],
+    sky: [
+      "The islands used to be connected. Something tore them apart.",
+      "Above the clouds, the last shard still hums, faintly.",
+      "The Sky Guardian watches for something that hasn't arrived yet."
+    ]
+  };
+  // ---------------------------------------------------------------
+  // Mysterious landmarks — rare, permanent, one-time discoveries.
+  // Purely atmospheric: no combat, just a moment of "what was that?"
+  // ---------------------------------------------------------------
+  const LANDMARKS = {
+    forest: [{ icon: '🏚', name: 'Abandoned Cabin' }, { icon: '🗿', name: 'Giant Statue' }, { icon: '🌲', name: 'Hidden Forest Shrine' }],
+    desert: [{ icon: '🏛', name: 'Ancient Temple' }, { icon: '🚂', name: 'Abandoned Mine' }, { icon: '🗿', name: 'Giant Statue' }],
+    ice: [{ icon: '🏰', name: 'Ruined Castle' }, { icon: '🕳', name: 'Mysterious Cave' }, { icon: '🏚', name: 'Abandoned Cabin' }],
+    volcano: [{ icon: '🏛', name: 'Ancient Temple' }, { icon: '🕳', name: 'Mysterious Cave' }, { icon: '🚂', name: 'Abandoned Mine' }],
+    sky: [{ icon: '🏝', name: 'Secret Island' }, { icon: '🏰', name: 'Ruined Castle' }]
+  };
+
+  // ---------------------------------------------------------------
+  // Companion — a small original spirit that joins after the first
+  // guardian is calmed. Personality only; never fights for the
+  // player. Comments are picked contextually, never spammed.
+  // ---------------------------------------------------------------
+  const COMPANION_NAME = 'Fen';
+  const COMPANION_IDLE_LINES = [
+    "Which way do you think it goes?",
+    "I like this part of the world.",
+    "Keep an eye out — you never know.",
+    "We've come a long way already."
+  ];
+
+  // ---------------------------------------------------------------
+  // Adventure XP / Level — a light progression layer on top of the
+  // per-run score. Persists across runs, never gated behind grinding.
+  // ---------------------------------------------------------------
+  function levelInfoForXp(xp) {
+    let level = 1, into = xp, need = 220;
+    while (into >= need) {
+      into -= need;
+      level++;
+      need = 220 + (level - 1) * 90;
+    }
+    return { level, into, need };
+  }
+  function addXP(n, x, y) {
+    story.xp = (story.xp || 0) + n;
+    const info = levelInfoForXp(story.xp);
+    if (info.level > (story._lastLevel || 1)) {
+      story._lastLevel = info.level;
+      queueNotify('⭐ ADVENTURE LEVEL ' + info.level, 'Keep exploring!');
+      playAchievementSound();
+    }
+    if (x !== undefined) spawnFloatingText(x, y, '+' + n + ' XP', '#CE93D8');
+    saveStory();
+  }
+
+  // ---------------------------------------------------------------
+  // Player pixel-art sprite frames — original adventure-hero design
+  // Grid legend (each glyph = one pixel block):
+  //  h/H = hair (base/shadow)   f/F = face skin (base/shadow)
+  //  e   = eye white   p = pupil          m = mouth/brow line
+  //  j/J = jacket (base/shadow) c = jacket collar/trim accent
+  //  b/B = backpack (base/shadow)
+  //  a/A = arm/glove (base/shadow)
+  //  t/T = pants (base/shadow)  s/S = boots (base/shadow)
+  //  w   = boot sole highlight  x = scarf/neck accent
+  //  ! = rim-light highlight pixel (bright edge)
+  // ---------------------------------------------------------------
+  const SPRITE_PIXEL = 3;
+  const PALETTE = {
+    h: '#5D4037', H: '#3E2723',
+    f: '#FFCC94', F: '#E8A96B',
+    e: '#FFFFFF', p: '#2B2B2B', m: '#8A5A3A',
+    j: '#3178C6', J: '#1F5A9E', c: '#FFC94D',
+    b: '#26437A', B: '#173056',
+    a: '#3178C6', A: '#1F5A9E', g: '#F2C79A',
+    t: '#2E3A46', T: '#1C242C',
+    s: '#4A2E20', S: '#2E1B12', w: '#8A5A3A',
+    x: '#D94F4F', '!': '#FFE9B0'
+  };
+
+  // Idle — two frames for a subtle breathing/blink loop
+  const IDLE_1 = [
+    "....hhhhhh......",
+    "...hhhhhhhh.....",
+    "...Hffffffh.....",
+    "..fffefeffff....",
+    "..fffpfpffff....",
+    "..fffmmmffff....",
+    "...ffffffff.....",
+    "..bJJccccJb.....",
+    ".bJjjjjjjjJb....",
+    ".bjjj!!!jjjb....",
+    ".AjjjjjjjjA.....",
+    "..Ajj..jjA......",
+    "...tt..tt.......",
+    "...tt..tt.......",
+    "...TT..TT.......",
+    "..sSS..SSs......",
+  ];
+  const IDLE_2 = [
+    "....hhhhhh......",
+    "...hhhhhhhh.....",
+    "...Hffffffh.....",
+    "..ffffffffff....",
+    "..fffpfpffff....",
+    "..fffmmmffff....",
+    "...ffffffff.....",
+    "..bJJccccJb.....",
+    ".bJjjjjjjjJb....",
+    ".bjjj!!!jjjb....",
+    ".AjjjjjjjjA.....",
+    "..Ajj..jjA......",
+    "...tt..tt.......",
+    "...tt..tt.......",
+    "...TT..TT.......",
+    "..sSS..SSs......",
+  ];
+  const RUN_1 = [
+    "....hhhhhh......",
+    "...hhhhhhhh.....",
+    "...Hffffffh.....",
+    "..fffefeffff....",
+    "..fffpfpffff....",
+    "..fffmmmffff....",
+    "...ffffffff.....",
+    ".AbJJccccJb.....",
+    "AAJjjjjjjjJb....",
+    ".Ajjj!!!jjjb....",
+    "..jjjjjjjjA.....",
+    "..tt....Ajj.....",
+    ".TT......tt.....",
+    "sSS.......tt....",
+    "ww.......TT.....",
+    ".........sSS....",
+  ];
+  const RUN_2 = [
+    "....hhhhhh......",
+    "...hhhhhhhh.....",
+    "...Hffffffh.....",
+    "..fffefeffff....",
+    "..fffpfpffff....",
+    "..fffmmmffff....",
+    "...ffffffff.....",
+    "..bJJccccJbA....",
+    ".bJjjjjjjjJAA...",
+    ".bjjj!!!jjjA....",
+    "..jjjjjjjjA.....",
+    "...jjA....tt....",
+    "...tt......TT...",
+    "..tt.......sSS..",
+    ".TT.........ww..",
+    "sSS.............",
+  ];
+  const JUMP_1 = [
+    "....hhhhhh......",
+    "...hhhhhhhh.....",
+    "...Hffffffh.....",
+    "..fffefeffff....",
+    "..fffpfpffff....",
+    "...ffffffff.....",
+    "..ffffffff......",
+    "AbJJccccJbA.....",
+    "AAJjjjjjjjJAA...",
+    "..jjj!!!jjj.....",
+    "...jjjjjjjj.....",
+    "...jj....jj.....",
+    "...tt....tt.....",
+    "..TT......TT....",
+    "..sS......Ss....",
+    "................",
+  ];
+  const FALL_1 = [
+    "....hhhhhh......",
+    "..hhhhhhhhhh....",
+    "...Hffffffh.....",
+    "..fffefeffff....",
+    "..fffpfpffff....",
+    "..fffmmmffff....",
+    "...ffffffff.....",
+    ".AbJJccccJbA....",
+    ".AJjjjjjjjJA....",
+    "..jjj!!!jjj.....",
+    "..jjjjjjjjjj....",
+    "..tjj....jjt....",
+    "..tt......tt....",
+    ".TT........TT...",
+    ".sS........Ss...",
+    "................",
+  ];
+  const LAND_1 = [
+    "................",
+    "....hhhhhh......",
+    "...hhhhhhhh.....",
+    "...Hffffffh.....",
+    "..fffmfmffff....",
+    "...ffffffff.....",
+    "..bJJccccJb.....",
+    ".bJjjjjjjjJb....",
+    ".Ajjj!!!jjjA....",
+    "AAjjjjjjjjAA....",
+    "..tt......tt....",
+    ".TTt......tTT...",
+    "sSSS......SSSs..",
+    "wwww......wwww..",
+    "................",
+    "................",
+  ];
+  const DAMAGE_1 = [
+    "....hhhhhh......",
+    "...hhhhhhhh.....",
+    "...Hffffffh.....",
+    "..fffXfXffff....",
+    "..ffffmfffff....",
+    "..fffwwwffff....",
+    "...ffffffff.....",
+    "..bJJccccJb.....",
+    "AbJjjjjjjjJ.....",
+    "A.jjj!!!jjj.....",
+    "..jjjjjjjj......",
+    "..jj....jj......",
+    "..tt....tt......",
+    ".TT......TT.....",
+    ".sS......Ss.....",
+    "................",
+  ];
+  PALETTE['X'] = '#2B2B2B';
+
+  const FRAMES = {
+    idle: [IDLE_1, IDLE_1, IDLE_1, IDLE_1, IDLE_1, IDLE_1, IDLE_1, IDLE_2, IDLE_2, IDLE_1],
+    run: [RUN_1, RUN_2],
+    jump: [JUMP_1],
+    fall: [FALL_1],
+    land: [LAND_1],
+    damage: [DAMAGE_1]
+  };
+
+  function drawSprite(frameRows, worldX, worldY, w, h, facing, squashX, squashY) {
+    squashX = squashX || 1; squashY = squashY || 1;
+    const sx = worldX - camera.x + w / 2;
+    const sy = worldY - camera.y + h;
+    const gridW = frameRows[0].length;
+    const gridH = frameRows.length;
+    const px = SPRITE_PIXEL;
+    const originX = -(gridW * px) / 2;
+    const originY = -(gridH * px);
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.scale(facing * squashX, squashY);
+    for (let row = 0; row < gridH; row++) {
+      const line = frameRows[row];
+      for (let col = 0; col < gridW; col++) {
+        const ch = line[col];
+        if (ch === '.') continue;
+        ctx.fillStyle = PALETTE[ch] || '#FF00FF';
+        ctx.fillRect(originX + col * px, originY + row * px, px, px);
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawPlayerShadow(worldX, worldY, w, groundY) {
+    const heightAbove = Math.max(0, groundY - (worldY));
+    const t = Math.min(1, heightAbove / 120);
+    const shW = w * (1 - t * 0.55);
+    const alpha = 0.38 * (1 - t * 0.7);
+    if (alpha <= 0.02) return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = '#000';
+    ctx.beginPath();
+    ctx.ellipse(worldX + w / 2 - camera.x, groundY - camera.y + 2, shW / 2, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // ---------------------------------------------------------------
+  // Camera
+  // ---------------------------------------------------------------
+  const camera = { x: 0, y: 0 };
+  let screenShake = 0;
+  let hitFlash = 0;
+
+  // ---------------------------------------------------------------
+  // Player
+  // ---------------------------------------------------------------
+  let player, keys, particles, floatingTexts, gameOver, coinsCollected, maxDistance, running;
+
+  // Progression / persistence
+  let bestDistance = 0, bestScore = 0, totalCoinsAllTime = 0;
+  let achievementsUnlocked = {};
+  function loadProgress() {
+    try {
+      bestDistance = parseInt(localStorage.getItem('epx_best_distance') || '0', 10) || 0;
+      bestScore = parseInt(localStorage.getItem('epx_best_score') || '0', 10) || 0;
+      totalCoinsAllTime = parseInt(localStorage.getItem('epx_total_coins') || '0', 10) || 0;
+      achievementsUnlocked = JSON.parse(localStorage.getItem('epx_achievements') || '{}') || {};
+    } catch (e) {}
+  }
+  function saveProgress() {
+    try {
+      localStorage.setItem('epx_best_distance', String(bestDistance));
+      localStorage.setItem('epx_best_score', String(bestScore));
+      localStorage.setItem('epx_total_coins', String(totalCoinsAllTime));
+      localStorage.setItem('epx_achievements', JSON.stringify(achievementsUnlocked));
+    } catch (e) {}
+  }
+  loadProgress();
+
+  // ---------------------------------------------------------------
+  // Story progression — persists across runs, separate from the
+  // per-run stats above (much like achievements do).
+  // ---------------------------------------------------------------
+  let story = {
+    abilities: { doubleJump: false, dash: false },
+    defeatedBosses: {},   // { forest: true, desert: true, ... }
+    visitedBiomes: {},    // { forest: true, ... } - for one-time chapter intros
+    chapterSeenFinal: false,
+    xp: 0, _lastLevel: 1,
+    discoveries: { lore: 0, landmarks: 0, shrines: 0, dungeons: 0 }
+  };
+  function loadStory() {
+    try {
+      const raw = localStorage.getItem('epx_story');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        story = Object.assign(story, parsed);
+        story.abilities = Object.assign({ doubleJump: false, dash: false }, parsed.abilities || {});
+        story.defeatedBosses = parsed.defeatedBosses || {};
+        story.visitedBiomes = parsed.visitedBiomes || {};
+        story.xp = parsed.xp || 0;
+        story._lastLevel = levelInfoForXp(story.xp).level;
+        story.discoveries = Object.assign({ lore: 0, landmarks: 0, shrines: 0, dungeons: 0 }, parsed.discoveries || {});
+      }
+    } catch (e) {}
+  }
+  function saveStory() {
+    try { localStorage.setItem('epx_story', JSON.stringify(story)); } catch (e) {}
+  }
+  loadStory();
+
+  // Run state (health, score, combo, powerups, events)
+  let health, score, combo, comboTimer, bestCombo, enemiesDefeated, chestsOpened, damageTakenThisRun, runStartFrame, frameCount;
+  let checkpoint = null;
+  let powerups = { shield: false, speed: 0, magnet: 0, doubleJump: 0, invincible: 0 };
+  let usedAirDoubleJump = false;
+  let meteors = [];
+  let notifyQueue = [];
+  let currentNotify = null;
+  let notifyFrames = 0;
+  let explosionEffects = [];
+  let lastExplosionFrame = -999;
+  let explosionChain = 0;
+  let activeBoss = null; // boss currently in view/engaged, drives the boss health bar
+
+  const POWERUP_TYPES = [
+    { key: 'shield', label: '🛡', color: '#4FC3F7' },
+    { key: 'speed', label: '⚡', color: '#FFEE58' },
+    { key: 'magnet', label: '🧲', color: '#EF5350' },
+    { key: 'doubleJump', label: '🪽', color: '#AB47BC' },
+    { key: 'invincible', label: '⭐', color: '#FFD700' }
+  ];
+
+  function createPlayer() {
+    return {
+      x: 200, y: GROUND_TOP_Y - 40,
+      width: 34, height: 40,
+      vx: 0, vy: 0,
+      onGround: false,
+      // true only when BOTH foot corners are on solid support (not just
+      // straddling a gap edge) — used to gate safe-respawn tracking
+      fullyGrounded: false,
+      onSlippery: false,
+      facing: 1,
+      animTimer: 0,
+      landTimer: 0,
+      squashX: 1,
+      squashY: 1,
+      dashTimer: 0,
+      dashCooldown: 0,
+      // fall-damage / respawn tracking
+      lastSafeX: 200, lastSafeY: GROUND_TOP_Y - 40,
+      isFallingToDeath: false
+    };
+  }
+
+  keys = { left: false, right: false, jump: false };
+  let pendingChoice = null; // wayshrine awaiting a 1/2 choice from the player
+  let journalOpen = false;
+  let paused = false;
+  let DEBUG_PHYSICS = false; // toggle with F3 — shows grounded state, velocity, and feet-support sample points
+  let dungeonMode = false, savedWorld = null, dungeonRunSeed = 0;
+  let companion = null;
+
+  window.addEventListener('keydown', (e) => {
+    if (pendingChoice && (e.key === '1' || e.key === '2')) {
+      resolveShrineChoice(pendingChoice, e.key === '1' ? 'safe' : 'secret');
+      return;
+    }
+    if (e.key === 'F3') { e.preventDefault(); DEBUG_PHYSICS = !DEBUG_PHYSICS; return; }
+    if ((e.key === 'm' || e.key === 'M') && running && (gamePhase === 'playing' || gamePhase === 'menu')) { toggleJournal(); return; }
+    if (e.key === 'Escape' && journalOpen) { toggleJournal(); return; }
+    if (e.key === 'Escape' && gamePhase === 'playing' && !gameOver) { togglePause(); return; }
+    if (gamePhase === 'cinematic' && ([' ', 'Enter', 'Escape'].includes(e.key) || e.code === 'Space')) { e.preventDefault(); skipCinematic(); return; }
+    if (gamePhase !== 'playing') return;
+    if (journalOpen || paused) return;
+    if (['ArrowLeft', 'a', 'A'].includes(e.key)) keys.left = true;
+    if (['ArrowRight', 'd', 'D'].includes(e.key)) keys.right = true;
+    if ([' ', 'ArrowUp', 'w', 'W'].includes(e.key) || e.code === 'Space') {
+      e.preventDefault();
+      if (!keys.jump) keys.jumpPressed = true;
+      keys.jump = true;
+    }
+    if (e.key === 'Shift') { if (!keys.dash) keys.dashPressed = true; keys.dash = true; }
+  });
+  window.addEventListener('keyup', (e) => {
+    if (['ArrowLeft', 'a', 'A'].includes(e.key)) keys.left = false;
+    if (['ArrowRight', 'd', 'D'].includes(e.key)) keys.right = false;
+    if ([' ', 'ArrowUp', 'w', 'W'].includes(e.key) || e.code === 'Space') keys.jump = false;
+    if (e.key === 'Shift') keys.dash = false;
+  });
+
+  // ---------------------------------------------------------------
+  // Chunk generation
+  // ---------------------------------------------------------------
+  let chunks = []; // active chunks, ordered by index
+  let nextChunkIndex = 0;
+
+  function difficultyFor(index) {
+    return Math.min(1.35, index / 50);
+  }
+
+  function eventPoolFor(biome) {
+    if (biome.key === 'desert') return ['coinrain', 'speedrun', 'sandstorm'];
+    if (biome.key === 'volcano' || biome.key === 'sky') return ['coinrain', 'speedrun', 'meteor'];
+    return ['coinrain', 'speedrun'];
+  }
+
+  function generateChunk(index) {
+    const rng = mulberry32((baseSeed + index * 7919) >>> 0);
+    const startX = index * CHUNK_WIDTH;
+    const diff = difficultyFor(index);
+    const biome = biomeAt(index);
+    const isBiomeFinale = (index % CHUNKS_PER_BIOME) === (CHUNKS_PER_BIOME - 1) && index > 0;
+    const maxGapTiles = Math.min(MAX_JUMP_GAP_TILES, 2 + Math.floor(diff * 2) + (biome.key === 'sky' ? 1 : 0));
+    const gapChance = 0.10 + diff * 0.14 + (biome.key === 'sky' ? 0.05 : 0);
+
+    const ground = new Array(CHUNK_TILES).fill(true);
+    // never open a gap in the first couple of tiles of chunk 0 (spawn safety)
+    let cooldown = index === 0 ? 6 : ri(rng, 0, 2);
+    let t = 0;
+    while (t < CHUNK_TILES) {
+      if (cooldown > 0) { cooldown--; t++; continue; }
+      if (t > CHUNK_TILES - 3) { t++; continue; }
+      if (chance(rng, gapChance)) {
+        const gapLen = Math.min(maxGapTiles, ri(rng, 1, maxGapTiles), CHUNK_TILES - t - 2);
+        if (gapLen > 0) {
+          for (let g = 0; g < gapLen; g++) ground[t + g] = false;
+          t += gapLen;
+          cooldown = ri(rng, 3, 5);
+          continue;
+        }
+      }
+      t++;
+    }
+
+    // find contiguous solid ground runs (segments)
+    const segments = [];
+    let segStart = null;
+    for (let i = 0; i < CHUNK_TILES; i++) {
+      if (ground[i] && segStart === null) segStart = i;
+      if ((!ground[i] || i === CHUNK_TILES - 1) && segStart !== null) {
+        const segEnd = ground[i] ? i : i - 1;
+        segments.push([segStart, segEnd]);
+        segStart = null;
+      }
+    }
+
+    const platforms = [];
+    const coins = [];
+    const enemies = [];
+    const hazards = [];
+    const pipes = [];
+    const powerupItems = [];
+    const bushes = [];
+    const chests = [];
+    let checkpointObj = null;
+
+    const event = (index % 6 === 0 && index > 2 && chance(rng, 0.55))
+      ? eventPoolFor(biome)[ri(rng, 0, eventPoolFor(biome).length - 1)]
+      : null;
+    const coinDensity = event === 'coinrain' ? 0.55 : 0.28;
+
+    for (const [ss, se] of segments) {
+      const segLenTiles = se - ss + 1;
+      const segWorldX = startX + ss * TILE;
+
+      // pipe / obstacle (generic - jump over or land on top)
+      let pipeTileX = null;
+      if (segLenTiles >= 4 && chance(rng, 0.18)) {
+        const pipeTile = ri(rng, ss + 1, se - 1);
+        const pipeH = ri(rng, 1, 2) * TILE - 4;
+        pipes.push({
+          x: startX + pipeTile * TILE + 4, y: GROUND_TOP_Y - pipeH,
+          width: TILE - 8, height: pipeH
+        });
+        pipeTileX = pipeTile;
+      }
+
+      // enemy patrol, kept away from the pipe tile (finale segments skip
+      // regular patrols — the boss occupies that ground instead)
+      const bossHere = isBiomeFinale && ss === segments[segments.length - 1][0];
+      let hasEnemyHere = false;
+      if (!bossHere && segLenTiles >= 3 && chance(rng, 0.22 + diff * 0.18)) {
+        let lo = ss + 1, hi = se - 1;
+        if (pipeTileX !== null) {
+          if (pipeTileX - ss < se - pipeTileX) lo = pipeTileX + 2;
+          else hi = pipeTileX - 2;
+        }
+        if (hi > lo) {
+          hasEnemyHere = true;
+          const enemySpeed = 1.2 + diff * 1.3;
+          const patrolCount = (diff > 0.6 && chance(rng, 0.3)) ? 2 : 1;
+          for (let n = 0; n < patrolCount; n++) {
+            enemies.push({
+              x: startX + ri(rng, lo, hi) * TILE + 4,
+              y: GROUND_TOP_Y - 20, radius: 16,
+              minX: startX + lo * TILE, maxX: startX + (hi + 1) * TILE - 32,
+              speed: enemySpeed, dir: chance(rng, 0.5) ? 1 : -1,
+              alive: true, squish: 0, hp: 1
+            });
+          }
+        }
+      }
+
+      // ------------------------------------------------------------
+      // Explosive hazards — mines & walking bombs, distance-scaled.
+      // Never placed in the very first stretch, and never doubled up
+      // with an enemy patrol on the same short segment (fairness).
+      // ------------------------------------------------------------
+      if (!bossHere && !hasEnemyHere && segLenTiles >= 4 && diff > 0.10) {
+        // static mines: small chance, grows with distance
+        const mineChance = Math.min(0.32, (diff - 0.10) * 0.42);
+        if (chance(rng, mineChance)) {
+          const mTile = ri(rng, ss + 2, se - 2);
+          hazards.push({
+            type: 'mine', x: startX + mTile * TILE + TILE / 2, y: GROUND_TOP_Y - 8,
+            state: 'idle', armTimer: 0, exploded: false, blink: rng() * Math.PI * 2
+          });
+        }
+        // chained mine cluster (rare, higher distance only) — 3 mines close together
+        if (diff > 0.65 && chance(rng, (diff - 0.65) * 0.35) && segLenTiles >= 6) {
+          const baseTile = ri(rng, ss + 2, se - 5);
+          for (let k = 0; k < 3; k++) {
+            hazards.push({
+              type: 'mine', x: startX + (baseTile + k * 2) * TILE + TILE / 2, y: GROUND_TOP_Y - 8,
+              state: 'idle', armTimer: 0, exploded: false, blink: rng() * Math.PI * 2
+            });
+          }
+        }
+        // walking bomb enemy: introduced at moderate distance
+        if (diff > 0.35 && chance(rng, (diff - 0.35) * 0.4)) {
+          const lo = ss + 1, hi = se - 1;
+          if (hi > lo) {
+            const fast = diff > 0.75 && chance(rng, 0.4);
+            hazards.push({
+              type: 'bomb', variant: fast ? 'fast' : 'normal',
+              x: startX + ri(rng, lo, hi) * TILE + 4, y: GROUND_TOP_Y - 18, radius: 14,
+              minX: startX + lo * TILE, maxX: startX + (hi + 1) * TILE - 28,
+              speed: fast ? 2.6 + diff * 0.8 : 1.1 + diff * 0.6, dir: chance(rng, 0.5) ? 1 : -1,
+              state: 'patrol', armTimer: 0, alive: true, exploded: false,
+              detectRadius: fast ? 110 : 80
+            });
+          }
+        }
+      }
+
+      // floating bonus platform above this segment
+      if (segLenTiles >= 3 && chance(rng, 0.4)) {
+        const platW = ri(rng, 3, Math.min(5, segLenTiles)) * TILE;
+        const platX = segWorldX + ri(rng, 0, Math.max(0, segLenTiles * TILE - platW - 1) / TILE | 0) * TILE;
+        const platY = GROUND_TOP_Y - ri(rng, 90, 140);
+        platforms.push(makePlatform(rng, platX, platY, platW, 18, biome, diff));
+        // coins arcing over the platform
+        const coinCount = ri(rng, 2, 4);
+        for (let c = 0; c < coinCount; c++) {
+          coins.push({
+            x: platX + (platW / (coinCount + 1)) * (c + 1),
+            y: platY - 26, collected: false, angle: rng() * Math.PI * 2
+          });
+        }
+        if (chance(rng, 0.16)) {
+          const type = POWERUP_TYPES[ri(rng, 0, POWERUP_TYPES.length - 1)];
+          powerupItems.push({ x: platX + platW / 2, y: platY - 30, collected: false, bob: rng() * Math.PI * 2, type: type.key });
+        }
+      }
+
+      // ground-level coins scattered along the segment
+      for (let i = ss; i <= se; i++) {
+        if (chance(rng, coinDensity)) {
+          coins.push({
+            x: startX + i * TILE + TILE / 2, y: GROUND_TOP_Y - 60,
+            collected: false, angle: rng() * Math.PI * 2
+          });
+        }
+      }
+
+      // decorative clutter (biome-specific)
+      if (chance(rng, 0.5)) {
+        bushes.push({ x: segWorldX + ri(rng, 0, Math.max(0, segLenTiles - 1)) * TILE, y: GROUND_TOP_Y });
+      }
+
+      // treasure chest (rare)
+      if (segLenTiles >= 3 && chance(rng, 0.055)) {
+        chests.push({ x: segWorldX + ri(rng, 1, Math.max(1, segLenTiles - 2)) * TILE + 6, y: GROUND_TOP_Y - 30, width: 28, height: 26, opened: false });
+      }
+    }
+
+    // checkpoint flag, roughly every CHECKPOINT_EVERY chunks
+    if (index > 0 && index % CHECKPOINT_EVERY === 0 && segments.length) {
+      const [ss] = segments[0];
+      checkpointObj = { x: startX + ss * TILE + TILE, y: GROUND_TOP_Y - 56, width: 10, height: 56, activated: false };
+    }
+
+    // ------------------------------------------------------------
+    // Boss (guardian) — one per biome, on the last chunk before the
+    // biome changes. Later loops (New Game+) scale it up.
+    // ------------------------------------------------------------
+    let boss = null;
+    if (isBiomeFinale && segments.length) {
+      const loop = Math.floor(index / (CHUNKS_PER_BIOME * BIOMES.length));
+      const info = GUARDIANS[biome.key];
+      const [ss, se] = segments[segments.length - 1];
+      const arenaLo = startX + (ss + 1) * TILE, arenaHi = startX + Math.max(ss + 1, se - 1) * TILE;
+      const hp = 3 + loop * 2;
+      boss = {
+        biomeKey: biome.key, name: info.name, color: info.color,
+        x: (arenaLo + arenaHi) / 2, y: GROUND_TOP_Y - 34,
+        radius: 30, minX: arenaLo, maxX: Math.max(arenaLo, arenaHi),
+        speed: 1.4 + loop * 0.2, dir: 1,
+        hp, maxHp: hp, alive: true, squish: 0,
+        attackTimer: ri(rng, 60, 90), projectiles: [], loop,
+        ability: info.ability, abilityLabel: info.abilityLabel,
+        introShown: false
+      };
+    }
+
+    // ------------------------------------------------------------
+    // NPCs — rare, never on the boss chunk, personalities pulled
+    // from the story pool. Dialogue itself is resolved live so it
+    // can react to progress the player has made *since* this chunk
+    // was generated.
+    // ------------------------------------------------------------
+    const npcs = [];
+    if (!isBiomeFinale && index > 1 && segments.length && chance(rng, 0.16)) {
+      const [ss, se] = segments[ri(rng, 0, segments.length - 1)];
+      const segLenTiles = se - ss + 1;
+      if (segLenTiles >= 2) {
+        const p = NPC_PERSONALITIES[ri(rng, 0, NPC_PERSONALITIES.length - 1)];
+        npcs.push({
+          x: startX + ri(rng, ss, se) * TILE + 6, y: GROUND_TOP_Y - 40,
+          width: 26, height: 40, personality: p, talked: false, bob: rng() * Math.PI * 2
+        });
+      }
+    }
+
+    // ------------------------------------------------------------
+    // Collectible lore (ancient tablets) — rare, one short line each,
+    // never on the boss chunk. Mysterious landmarks are even rarer,
+    // purely atmospheric one-time discoveries. Wayshrines occasionally
+    // offer a real choice: safe & small vs risky & bigger.
+    // ------------------------------------------------------------
+    const lore = [];
+    if (!isBiomeFinale && index > 1 && segments.length && chance(rng, 0.07)) {
+      const [ss, se] = segments[ri(rng, 0, segments.length - 1)];
+      const pool = LORE_TEXTS[biome.key] || [];
+      if (pool.length) {
+        const text = pool[ri(rng, 0, pool.length - 1)];
+        lore.push({
+          x: startX + ri(rng, ss, se) * TILE + 8, y: GROUND_TOP_Y - 34,
+          width: 24, height: 34, text, collected: false, bob: rng() * Math.PI * 2
+        });
+      }
+    }
+    const landmarks = [];
+    if (!isBiomeFinale && index > 2 && segments.length && chance(rng, 0.02)) {
+      const [ss, se] = segments[ri(rng, 0, segments.length - 1)];
+      const pool = LANDMARKS[biome.key] || [];
+      if (pool.length) {
+        const lm = pool[ri(rng, 0, pool.length - 1)];
+        landmarks.push({
+          x: startX + ri(rng, ss, se) * TILE + 4, y: GROUND_TOP_Y - 70,
+          icon: lm.icon, name: lm.name, discovered: false
+        });
+      }
+    }
+    const shrines = [];
+    if (!isBiomeFinale && index > 3 && segments.length && chance(rng, 0.025)) {
+      const [ss, se] = segments[ri(rng, 0, segments.length - 1)];
+      shrines.push({
+        x: startX + ri(rng, ss, se) * TILE + 4, y: GROUND_TOP_Y - 46,
+        width: 30, height: 46, used: false, bob: rng() * Math.PI * 2
+      });
+    }
+    // Dungeon entrance — rare, leads to a self-contained multi-room
+    // dungeon (see generateDungeonRooms). Never on a boss chunk.
+    const dungeonDoors = [];
+    if (!isBiomeFinale && index > 6 && segments.length && chance(rng, 0.012)) {
+      const [ss, se] = segments[ri(rng, 0, segments.length - 1)];
+      dungeonDoors.push({
+        x: startX + ri(rng, ss, se) * TILE + 2, y: GROUND_TOP_Y - 58,
+        width: 36, height: 58, used: false, glow: rng() * Math.PI * 2
+      });
+    }
+
+    // ------------------------------------------------------------
+    // Ability-gated secrets — story-aware generation. Once the
+    // player has unlocked an ability, later-generated chunks start
+    // offering routes that need it, with a better-than-usual reward.
+    // ------------------------------------------------------------
+    if (story.abilities.doubleJump && segments.length && chance(rng, 0.22)) {
+      const [ss, se] = segments[ri(rng, 0, segments.length - 1)];
+      const segWorldX2 = startX + ss * TILE;
+      const segLenTiles = se - ss + 1;
+      if (segLenTiles >= 3) {
+        const platW = TILE * 2;
+        const platX = segWorldX2 + ri(rng, 0, Math.max(0, segLenTiles - 2)) * TILE;
+        const platY = GROUND_TOP_Y - 210; // out of single-jump range, needs double jump
+        platforms.push(makePlatform(rng, platX, platY, platW, 16, biome, diff));
+        chests.push({ x: platX + platW / 2 - 14, y: platY - 30, width: 28, height: 26, opened: false, secret: true });
+      }
+    }
+    if (story.abilities.dash && segments.length > 1 && chance(rng, 0.18)) {
+      // widen a random gap slightly beyond normal jump range and drop a
+      // reward on a small island in the middle — reachable only by dashing
+      for (let i = 0; i < CHUNK_TILES - 3; i++) {
+        if (ground[i] && !ground[i + 1] && !ground[i + 2] && ground[i + 3]) {
+          coins.push({ x: startX + (i + 1.5) * TILE, y: GROUND_TOP_Y - 70, collected: false, angle: rng() * Math.PI * 2, secretBonus: true });
+          break;
+        }
+      }
+    }
+
+    // coins arcing over gaps (risk/reward, jump-height)
+    for (let i = 0; i < CHUNK_TILES; i++) {
+      if (!ground[i]) {
+        if (chance(rng, 0.5)) {
+          coins.push({
+            x: startX + i * TILE + TILE / 2, y: GROUND_TOP_Y - 70,
+            collected: false, angle: rng() * Math.PI * 2
+          });
+        }
+      }
+    }
+
+    // decorations: clouds & hills (parallax, non-colliding)
+    const clouds = [];
+    const cloudCount = ri(rng, 1, 3) + (biome.key === 'sky' ? 2 : 0);
+    for (let i = 0; i < cloudCount; i++) {
+      clouds.push({
+        x: startX + rng() * CHUNK_WIDTH, y: ri(rng, 40, 160),
+        scale: 0.7 + rng() * 0.8
+      });
+    }
+    const hills = [];
+    if (chance(rng, 0.6) && biome.key !== 'sky') {
+      hills.push({
+        x: startX + rng() * CHUNK_WIDTH, radius: ri(rng, 90, 160),
+        tone: chance(rng, 0.5) ? 0 : 1
+      });
+    }
+    const trees = [];
+    const treeCount = ri(rng, 0, 2);
+    for (let i = 0; i < treeCount; i++) {
+      trees.push({ x: startX + rng() * CHUNK_WIDTH, scale: 0.8 + rng() * 0.6 });
+    }
+    const stars = [];
+    if (biome.key === 'sky') {
+      for (let i = 0; i < 6; i++) stars.push({ x: startX + rng() * CHUNK_WIDTH, y: ri(rng, 10, 120), tw: rng() * Math.PI * 2 });
+    }
+
+    return {
+      index, startX, endX: startX + CHUNK_WIDTH, biome,
+      ground, platforms, coins, enemies, hazards, pipes, powerups: powerupItems, bushes,
+      clouds, hills, trees, stars, chests, checkpoint: checkpointObj,
+      event, eventTriggered: false, isBiomeFinale, boss, npcs, lore, landmarks, shrines, dungeonDoors
+    };
+  }
+
+  function makePlatform(rng, x, y, w, h, biome, diff) {
+    const roll = rng();
+    let moveType = 'static';
+    if (biome.key === 'sky' && chance(rng, 0.45)) moveType = chance(rng, 0.5) ? 'h' : 'v';
+    else if (biome.key === 'volcano' && chance(rng, 0.4)) moveType = 'fall';
+    else if (biome.key === 'ice' && chance(rng, 0.3)) moveType = 'h';
+    else if (chance(rng, 0.12 + diff * 0.1)) moveType = (roll < 0.5) ? 'h' : 'bounce';
+    return {
+      x, y, baseX: x, baseY: y, width: w, height: h,
+      moveType, amp: ri(rng, 40, 90), speed: 0.02 + rng() * 0.02,
+      phase: rng() * Math.PI * 2,
+      slippery: biome.key === 'ice',
+      fallState: 0, // 0 idle, 1 shaking, 2 falling
+      fallTimer: 0,
+      vy: 0
+    };
+  }
+
+  // ---------------------------------------------------------------
+  // Multi-stage dungeons — a self-contained 4-room pocket reached
+  // through a rare door in the endless world. Reuses the normal
+  // chunk shape (ground tiles, platforms, pipes, chests, enemies) so
+  // all existing physics/collision/drawing code works unchanged;
+  // pipes double as gates since they already block horizontal motion.
+  // ---------------------------------------------------------------
+  function emptyRoomChunk(index, extra) {
+    return Object.assign({
+      index, startX: index * CHUNK_WIDTH, endX: (index + 1) * CHUNK_WIDTH, biome: DUNGEON_BIOME,
+      ground: new Array(CHUNK_TILES).fill(true),
+      platforms: [], coins: [], enemies: [], hazards: [], pipes: [], powerups: [], bushes: [],
+      clouds: [], hills: [], trees: [], stars: [], chests: [], checkpoint: null,
+      event: null, eventTriggered: false, isBiomeFinale: false, boss: null, npcs: [],
+      lore: [], landmarks: [], shrines: [], dungeonDoors: [],
+      switches: [], dungeonExit: null, roomLabel: ''
+    }, extra || {});
+  }
+
+  function generateDungeonRooms(seed) {
+    const rng = mulberry32(seed >>> 0);
+    const rooms = [];
+
+    // Room 0 — switch puzzle: 3 switches open a gate (a pipe removed
+    // from collision once all are hit).
+    const r0 = emptyRoomChunk(0, { roomLabel: 'THE SEALED HALL' });
+    const gate = { x: r0.startX + TILE * 15, y: GROUND_TOP_Y - 150, width: 14, height: 150, isGate: true };
+    r0.pipes.push(gate);
+    const switchTiles = [4, 8, 12];
+    for (const t of switchTiles) {
+      r0.switches.push({ x: r0.startX + t * TILE + 10, y: GROUND_TOP_Y - 20, width: 20, height: 20, activated: false, gate });
+    }
+    for (let i = 0; i < 4; i++) r0.coins.push({ x: r0.startX + (2 + i * 3) * TILE, y: GROUND_TOP_Y - 60, collected: false, angle: rng() * Math.PI * 2 });
+
+    // Room 1 — enemy gauntlet: a short patrol gauntlet, small reward
+    // chest at the far end for clearing it.
+    const r1 = emptyRoomChunk(1, { roomLabel: 'THE GUARDED PASSAGE' });
+    for (let i = 0; i < 3; i++) {
+      const lo = r1.startX + (3 + i * 5) * TILE, hi = lo + TILE * 2;
+      r1.enemies.push({ x: (lo + hi) / 2, y: GROUND_TOP_Y - 20, radius: 16, minX: lo, maxX: hi, speed: 1.6 + i * 0.3, dir: 1, alive: true, squish: 0, hp: 1 });
+    }
+    r1.chests.push({ x: r1.startX + TILE * 18, y: GROUND_TOP_Y - 30, width: 28, height: 26, opened: false });
+
+    // Room 2 — platforming with a gap and a secret high alcove.
+    const r2 = emptyRoomChunk(2, { roomLabel: 'THE BROKEN STAIR' });
+    for (const t of [7, 8, 13, 14]) r2.ground[t] = false;
+    r2.platforms.push(makePlatform(rng, r2.startX + TILE * 6, GROUND_TOP_Y - 110, TILE * 3, 16, DUNGEON_BIOME, 0.3));
+    r2.platforms.push(makePlatform(rng, r2.startX + TILE * 12, GROUND_TOP_Y - 120, TILE * 3, 16, DUNGEON_BIOME, 0.3));
+    const alcoveY = GROUND_TOP_Y - 220;
+    r2.platforms.push(makePlatform(rng, r2.startX + TILE * 9, alcoveY, TILE * 2.5, 16, DUNGEON_BIOME, 0));
+    r2.chests.push({ x: r2.startX + TILE * 9.6, y: alcoveY - 30, width: 28, height: 26, opened: false, secret: true });
+    for (const t of [3, 17]) r2.coins.push({ x: r2.startX + t * TILE, y: GROUND_TOP_Y - 60, collected: false, angle: 0 });
+
+    // Room 3 — vault & exit: guaranteed treasure, then the way out.
+    const r3 = emptyRoomChunk(3, { roomLabel: 'THE VAULT' });
+    r3.chests.push({ x: r3.startX + TILE * 6, y: GROUND_TOP_Y - 30, width: 28, height: 26, opened: false, vault: true });
+    r3.chests.push({ x: r3.startX + TILE * 9, y: GROUND_TOP_Y - 30, width: 28, height: 26, opened: false, vault: true });
+    r3.dungeonExit = { x: r3.startX + TILE * 16, y: GROUND_TOP_Y - 70, width: 40, height: 70, used: false, glow: 0 };
+
+    rooms.push(r0, r1, r2, r3);
+    return rooms;
+  }
+
+  function enterDungeon(door) {
+    door.used = true;
+    savedWorld = {
+      chunks, nextChunkIndex, cameraX: camera.x, cameraY: camera.y,
+      playerX: door.x + TILE * 3, playerY: player.y, maxDistance
+    };
+    dungeonMode = true;
+    dungeonRunSeed = ((baseSeed ^ Math.floor(door.x)) + Date.now()) >>> 0;
+    chunks = generateDungeonRooms(dungeonRunSeed);
+    nextChunkIndex = 0; // unused while in dungeon mode, kept sane
+    camera.x = 0; camera.y = 0;
+    player.x = TILE * 2; player.y = GROUND_TOP_Y - 200; player.vx = 0; player.vy = 0;
+    playEventSound();
+    queueNotify('🏛️ ' + DUNGEON_BIOME.name, 'Find the vault... and the way out.');
+    if (companion) companionSay("This place feels old. Let's be careful.");
+  }
+
+  function exitDungeon() {
+    const disc = story.discoveries;
+    disc.dungeons = (disc.dungeons || 0) + 1;
+    saveStory();
+    chunks = savedWorld.chunks;
+    nextChunkIndex = savedWorld.nextChunkIndex;
+    camera.x = savedWorld.cameraX; camera.y = savedWorld.cameraY;
+    player.x = savedWorld.playerX; player.y = savedWorld.playerY;
+    player.vx = 0; player.vy = 0;
+    maxDistance = Math.max(maxDistance, savedWorld.maxDistance);
+    savedWorld = null;
+    dungeonMode = false;
+    ensureChunksAhead();
+    addScore(250, player.x, player.y - 40, '#BA68C8');
+    addXP(90, player.x, player.y - 60);
+    queueNotify('🚪 DUNGEON CLEARED', 'Back to the open world.');
+    if (companion) companionSay("Glad to be back outside.");
+  }
+
+  // ---------------------------------------------------------------
+  // Companion — Fen. Follows the player, comments contextually.
+  // ---------------------------------------------------------------
+  function createCompanion() {
+    return { x: player.x - 40, y: player.y - 40, bob: 0, cooldown: 200, idleCooldown: 600 };
+  }
+  function companionSay(line) {
+    showDialogue('✨ ' + COMPANION_NAME, line);
+    companion.cooldown = 260;
+  }
+  function updateCompanion() {
+    if (!companion) return;
+    companion.bob += 0.06;
+    const tx = player.x - 42 * player.facing, ty = player.y - 44 + Math.sin(companion.bob) * 8;
+    companion.x += (tx - companion.x) * 0.09;
+    companion.y += (ty - companion.y) * 0.09;
+    if (companion.cooldown > 0) companion.cooldown--;
+    if (companion.idleCooldown > 0) companion.idleCooldown--;
+
+    if (companion.cooldown <= 0) {
+      // priority 1: an armed hazard nearby
+      let warnedHazard = false;
+      for (const c of chunks) {
+        if (c.startX > player.x + 300 || c.endX < player.x - 300) continue;
+        for (const hz of (c.hazards || [])) {
+          if (!hz.exploded && hz.state === 'armed' && Math.hypot(hz.x - player.x, hz.y - player.y) < 140) {
+            companionSay("Something feels wrong here...");
+            warnedHazard = true; break;
+          }
+        }
+        if (warnedHazard) break;
+      }
+      // priority 2: an unfought boss coming up
+      if (!warnedHazard) {
+        for (const c of chunks) {
+          if (c.boss && c.boss.alive && !c.boss._companionWarned && Math.abs(player.x - c.boss.x) < 420 && player.x < c.boss.x) {
+            c.boss._companionWarned = true;
+            companionSay("Something huge lives up ahead...");
+            warnedHazard = true; break;
+          }
+        }
+      }
+      // priority 3: rare idle chatter
+      if (!warnedHazard && companion.idleCooldown <= 0 && Math.random() < 0.004) {
+        companionSay(COMPANION_IDLE_LINES[Math.floor(Math.random() * COMPANION_IDLE_LINES.length)]);
+        companion.idleCooldown = 1800;
+      }
+    }
+  }
+
+  function ensureChunksAhead() {
+    const lookaheadX = camera.x + W * 2.2;
+    while (nextChunkIndex * CHUNK_WIDTH < lookaheadX) {
+      chunks.push(generateChunk(nextChunkIndex));
+      nextChunkIndex++;
+    }
+  }
+
+  function pruneChunksBehind() {
+    const cutoff = camera.x - W * 1.5;
+    while (chunks.length && chunks[0].endX < cutoff) chunks.shift();
+  }
+
+  function chunkAtWorldX(wx) {
+    const idx = Math.floor(wx / CHUNK_WIDTH);
+    return chunks.find(c => c.index === idx) || null;
+  }
+
+  function isSolidGroundAt(wx) {
+    const chunk = chunkAtWorldX(wx);
+    if (!chunk) return true; // ungenerated (shouldn't happen) - treat safe
+    const localTile = Math.floor((wx - chunk.startX) / TILE);
+    if (localTile < 0 || localTile >= CHUNK_TILES) return true;
+    return chunk.ground[localTile];
+  }
+
+  // Force a chunk to exist even if it's beyond the normal streaming
+  // lookahead (used when searching forward past a pit for a respawn spot,
+  // which can momentarily need terrain further out than ensureChunksAhead
+  // has generated yet). Always generates in index order so nextChunkIndex
+  // stays consistent — ensureChunksAhead will simply see those indices are
+  // already present and skip them later.
+  function forceChunkAtIndex(idx) {
+    let chunk = chunks.find(c => c.index === idx);
+    if (chunk) return chunk;
+    if (dungeonMode) return null; // dungeon rooms are a fixed set — nothing further to generate
+    while (nextChunkIndex <= idx) {
+      chunks.push(generateChunk(nextChunkIndex));
+      nextChunkIndex++;
+    }
+    return chunks.find(c => c.index === idx) || null;
+  }
+
+  function isSolidGroundAtTile(globalTile) {
+    const idx = Math.floor(globalTile / CHUNK_TILES);
+    const chunk = forceChunkAtIndex(idx);
+    if (!chunk) return true;
+    const localTile = globalTile - idx * CHUNK_TILES;
+    if (localTile < 0 || localTile >= CHUNK_TILES) return true;
+    return chunk.ground[localTile];
+  }
+
+  // Is it safe to place the player centered on worldX — no mine/bomb,
+  // no live enemy, and not inside a pipe's footprint nearby?
+  function isRespawnSpotClear(worldX) {
+    const margin = TILE * 1.1;
+    const idxLo = Math.floor((worldX - margin) / CHUNK_WIDTH);
+    const idxHi = Math.floor((worldX + margin) / CHUNK_WIDTH);
+    for (let idx = idxLo; idx <= idxHi; idx++) {
+      const c = forceChunkAtIndex(idx);
+      if (!c) continue;
+      for (const h of c.hazards) {
+        if (h.exploded) continue;
+        if (Math.abs(h.x - worldX) < margin) return false;
+      }
+      for (const en of c.enemies) {
+        if (!en.alive) continue;
+        if (Math.abs(en.x - worldX) < margin) return false;
+      }
+      for (const p of c.pipes) {
+        if (worldX > p.x - player.width / 2 - 4 && worldX < p.x + p.width + player.width / 2 + 4) return false;
+      }
+    }
+    return true;
+  }
+
+  // Search forward from fromX for the next stretch of solid ground wide
+  // enough to safely hold the player, skipping past any run that has a
+  // hazard/enemy sitting in it. Used for pit-fall respawns so the player
+  // always lands AFTER the pit, on real generated terrain, never before it.
+  function findSafeRespawnAfter(fromX) {
+    const MIN_SAFE_TILES = 2; // ~80px of solid ground, comfortably wider than the player
+    const MAX_SEARCH_TILES = 240; // generous cap (~12 chunks) — should never actually be needed
+    let tile = Math.floor(fromX / TILE) + 1;
+    let runStart = null;
+    let runLen = 0;
+    for (let scanned = 0; scanned < MAX_SEARCH_TILES; scanned++, tile++) {
+      if (isSolidGroundAtTile(tile)) {
+        if (runStart === null) runStart = tile;
+        runLen++;
+        if (runLen >= MIN_SAFE_TILES) {
+          const candidateX = (runStart * TILE) + (runLen * TILE) / 2;
+          if (isRespawnSpotClear(candidateX)) {
+            return { x: candidateX - player.width / 2, y: GROUND_TOP_Y - player.height };
+          }
+        }
+      } else {
+        runStart = null;
+        runLen = 0;
+      }
+    }
+    return null; // shouldn't happen given how frequently the generator places solid ground
+  }
+
+  // ---------------------------------------------------------------
+  // Particles / floating text
+  // ---------------------------------------------------------------
+  function spawnSparkles(x, y, color, count) {
+    for (let i = 0; i < (count || 8); i++) {
+      const angle = (Math.PI * 2 * i) / (count || 8);
+      particles.push({
+        x, y, vx: Math.cos(angle) * 2.2, vy: Math.sin(angle) * 2.2,
+        life: 1, color: color || '#FFF59D'
+      });
+    }
+  }
+  function spawnDust(x, y, color) {
+    for (let i = 0; i < 5; i++) {
+      particles.push({
+        x, y, vx: (Math.random() - 0.5) * 2.4, vy: -Math.random() * 1.2,
+        life: 0.7, color: color || 'rgba(255,255,255,0.7)'
+      });
+    }
+  }
+  function spawnFloatingText(x, y, text, color) {
+    floatingTexts.push({ x, y, text, color: color || '#FFF', life: 1, vy: -1.1 });
+  }
+
+  // ---------------------------------------------------------------
+  // Explosion system (reusable — bombs, mines, chain reactions)
+  // ---------------------------------------------------------------
+  const EXPLOSION_SIZES = { small: 46, medium: 68, large: 96 };
+  function spawnExplosion(x, y, size, opts) {
+    opts = opts || {};
+    const radius = EXPLOSION_SIZES[size] || EXPLOSION_SIZES.medium;
+    explosionEffects.push({ x, y, radius, age: 0, maxAge: size === 'large' ? 26 : size === 'small' ? 14 : 18 });
+    spawnSparkles(x, y, '#FFD54F', size === 'large' ? 22 : size === 'small' ? 8 : 14);
+    spawnSparkles(x, y, '#FF7043', size === 'large' ? 14 : 6);
+    spawnDust(x, y, 'rgba(90,90,90,0.55)');
+    screenShake = Math.max(screenShake, size === 'large' ? 20 : size === 'small' ? 7 : 13);
+    hitFlash = Math.max(hitFlash, 5);
+    playExplosionSound(size === 'large');
+
+    // chain counter — consecutive explosions within a short window count as a chain
+    if (frameCount - lastExplosionFrame < 40) explosionChain++;
+    else explosionChain = 1;
+    lastExplosionFrame = frameCount;
+    if (explosionChain >= 3) {
+      spawnFloatingText(x, y - 24, 'CHAIN x' + explosionChain, '#FFEB3B');
+      addScore(explosionChain * 80, x, y - 40, '#FF7043');
+    }
+
+    // damage the player if within blast radius (shield/invincible still apply via takeDamage)
+    const pcx = player.x + player.width / 2, pcy = player.y + player.height / 2;
+    if (Math.hypot(pcx - x, pcy - y) < radius) {
+      takeDamage(1, pcx < x ? -1 : 1);
+    }
+
+    // chain-trigger nearby unexploded hazards so bomb clusters cascade
+    for (const c of chunks) {
+      if (!c.hazards) continue;
+      for (const hz of c.hazards) {
+        if (hz.exploded || hz.chainQueued) continue;
+        if (Math.hypot(hz.x - x, hz.y - y) < radius + 44) {
+          hz.chainQueued = true;
+          hz.state = 'armed';
+          hz.armTimer = Math.min(hz.armTimer || 999, 10);
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------
+  // Audio (simple synthesized cues, no external files)
+  // ---------------------------------------------------------------
+  let audioCtx = null;
+  let soundOn = true;
+  function tone(freq, duration, type, startDelay, gainAmt) {
+    if (!soundOn) return;
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type || 'sine';
+      const t0 = audioCtx.currentTime + (startDelay || 0);
+      osc.frequency.setValueAtTime(freq, t0);
+      gain.gain.setValueAtTime(gainAmt || 0.25, t0);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + duration);
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.start(t0); osc.stop(t0 + duration);
+    } catch (e) {}
+  }
+  function playCoinSound() { tone(880, 0.2, 'sine'); tone(1320, 0.15, 'sine', 0.05); }
+  function playStompSound() { tone(200, 0.12, 'square'); }
+  function playPowerSound() { [523, 659, 784].forEach((f, i) => tone(f, 0.2, 'triangle', i * 0.08)); }
+  function playDeathSound() { tone(300, 0.7, 'sawtooth', 0, 0.3); }
+  function playHurtSound() { tone(150, 0.25, 'sawtooth', 0, 0.25); }
+  function playFallSound() { tone(300, 0.16, 'sawtooth', 0, 0.16); tone(90, 0.3, 'square', 0.08, 0.25); }
+  function playChestSound() { [440, 660, 880, 1100].forEach((f, i) => tone(f, 0.18, 'square', i * 0.07, 0.18)); }
+  function playCheckpointSound() { tone(523, 0.12, 'sine'); tone(784, 0.18, 'sine', 0.1); }
+  function playEventSound() { tone(220, 0.3, 'sawtooth', 0, 0.2); tone(440, 0.3, 'sawtooth', 0.1, 0.15); }
+  function playAchievementSound() { [660, 880, 1100, 1320].forEach((f, i) => tone(f, 0.15, 'triangle', i * 0.06, 0.2)); }
+  function playBeepSound(pitch) { tone(pitch || 700, 0.06, 'square', 0, 0.15); }
+  function playExplosionSound(big) {
+    tone(big ? 70 : 110, big ? 0.4 : 0.25, 'sawtooth', 0, big ? 0.35 : 0.25);
+    tone(big ? 45 : 65, big ? 0.5 : 0.3, 'square', 0.04, big ? 0.25 : 0.18);
+  }
+
+  // ---------------------------------------------------------------
+  // Collision helpers
+  // ---------------------------------------------------------------
+  function rectsOverlap(a, b) {
+    return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+  }
+  function rectCircleColliding(rect, circle) {
+    const closestX = Math.max(rect.x, Math.min(circle.x, rect.x + rect.width));
+    const closestY = Math.max(rect.y, Math.min(circle.y, rect.y + rect.height));
+    const dx = circle.x - closestX, dy = circle.y - closestY;
+    return (dx * dx + dy * dy) < (circle.radius * circle.radius);
+  }
+
+  // ---------------------------------------------------------------
+  // Notifications (biome entry, events, achievements, checkpoints)
+  // ---------------------------------------------------------------
+  function queueNotify(title, sub) {
+    notifyQueue.push({ title, sub: sub || '' });
+  }
+  function updateNotify() {
+    if (!currentNotify && notifyQueue.length) {
+      currentNotify = notifyQueue.shift();
+      notifyTitle.textContent = currentNotify.title;
+      notifySub.textContent = currentNotify.sub;
+      notifyBanner.classList.add('show');
+      notifyFrames = 130;
+    } else if (currentNotify) {
+      notifyFrames--;
+      if (notifyFrames <= 0) {
+        notifyBanner.classList.remove('show');
+        currentNotify = null;
+        notifyFrames = 20; // brief gap before next
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------
+  // NPC dialogue banner (separate from the notify banner so a chest
+  // pickup and an NPC greeting don't fight for the same box)
+  // ---------------------------------------------------------------
+  let dialogQueue = [];
+  let currentDialog = null;
+  let dialogFrames = 0;
+  function showDialogue(who, line) {
+    dialogQueue.push({ who, line });
+  }
+  function updateDialogue() {
+    if (!currentDialog && dialogQueue.length) {
+      currentDialog = dialogQueue.shift();
+      dialogWho.textContent = currentDialog.who;
+      dialogLine.textContent = currentDialog.line;
+      dialogBanner.classList.add('show');
+      dialogFrames = 170;
+    } else if (currentDialog) {
+      dialogFrames--;
+      if (dialogFrames <= 0) {
+        dialogBanner.classList.remove('show');
+        currentDialog = null;
+        dialogFrames = 15;
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------
+  // Achievements
+  // ---------------------------------------------------------------
+  const ACHIEVEMENTS = [
+    { key: 'first_run', title: '🏆 First Run', check: () => gameOver },
+    { key: 'explorer_1000', title: '🏆 1,000m Explorer', check: () => Math.floor(maxDistance / TILE) >= 1000 },
+    { key: 'coin_collector', title: '🏆 Coin Collector', check: () => coinsCollected >= 100 },
+    { key: 'treasure_hunter', title: '🏆 Treasure Hunter', check: () => chestsOpened >= 3 },
+    { key: 'untouchable', title: '🏆 Untouchable', check: () => !damageTakenThisRun && Math.floor(maxDistance / TILE) >= 500 },
+    { key: 'boss_slayer', title: '🏆 Guardian Slayer', check: () => enemiesDefeated >= 1 && guardiansDefeated >= 1 }
+  ];
+  let guardiansDefeated = 0;
+  function checkAchievements() {
+    for (const a of ACHIEVEMENTS) {
+      if (!achievementsUnlocked[a.key] && a.check()) {
+        achievementsUnlocked[a.key] = true;
+        queueNotify(a.title, 'Achievement unlocked!');
+        playAchievementSound();
+        saveProgress();
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------
+  // Damage / powerups / score
+  // ---------------------------------------------------------------
+  function addScore(n, x, y, color) {
+    score += n;
+    if (x !== undefined) spawnFloatingText(x, y, '+' + n, color || '#FFEB3B');
+  }
+  function bumpCombo(x, y) {
+    combo++;
+    comboTimer = 90;
+    if (combo > bestCombo) bestCombo = combo;
+    if (combo >= 3) {
+      comboTextEl.textContent = 'COMBO x' + combo;
+      comboTextEl.classList.add('show');
+    }
+  }
+  function breakCombo() {
+    combo = 0;
+    comboTextEl.classList.remove('show');
+  }
+  function takeDamage(amount, knockDir) {
+    if (powerups.invincible > 0 || player.invTimer > 0) return;
+    if (powerups.shield) {
+      powerups.shield = false;
+      spawnSparkles(player.x + player.width / 2, player.y + player.height / 2, '#4FC3F7', 12);
+      playHurtSound();
+      breakCombo();
+      return;
+    }
+    health -= amount;
+    damageTakenThisRun = true;
+    breakCombo();
+    player.invTimer = 90;
+    player.vy = -8;
+    player.vx = (knockDir || -player.facing) * 5;
+    screenShake = 12;
+    hitFlash = 10;
+    playHurtSound();
+    if (health <= 0) {
+      health = 0;
+      triggerGameOver();
+    }
+  }
+
+  // ---------------------------------------------------------------
+  // Fall damage — player dropped into an empty pit / off the world
+  // ---------------------------------------------------------------
+  function handlePlayerFall() {
+    if (player.isFallingToDeath) return; // guard against re-triggering while resolving
+    player.isFallingToDeath = true;
+
+    playFallSound();
+    takeDamage(1, 0); // reuses the existing heart/HUD/invuln/game-over system
+
+    // respawn on the next safe stretch of ground AFTER the pit, so the
+    // player keeps progressing forward instead of bouncing back to the
+    // platform they fell from
+    const spot = findSafeRespawnAfter(player.x);
+    if (spot) {
+      player.x = spot.x;
+      player.y = spot.y;
+    } else {
+      // extremely unlikely fallback — no safe ground found within the
+      // search range — hold position rather than send the player backward
+      player.y = GROUND_TOP_Y - player.height;
+    }
+    player.vx = 0;
+    player.vy = 0; // reset vertical velocity so the respawn doesn't inherit fall speed
+    player.onGround = true;
+    player.fullyGrounded = true;
+    player.invTimer = Math.max(player.invTimer, 90); // brief post-respawn invulnerability
+
+    // small polish: dust + spark burst so the respawn reads clearly
+    spawnDust(player.x + player.width / 2, player.y + player.height, 'rgba(255,255,255,0.6)');
+    spawnSparkles(player.x + player.width / 2, player.y + player.height / 2, '#FF8A65', 10);
+
+    player.isFallingToDeath = false;
+  }
+  function applyPowerup(type) {
+    playPowerSound();
+    if (type === 'shield') { powerups.shield = true; }
+    else if (type === 'speed') { powerups.speed = 360; }
+    else if (type === 'magnet') { powerups.magnet = 420; }
+    else if (type === 'doubleJump') { powerups.doubleJump = 600; }
+    else if (type === 'invincible') { powerups.invincible = 300; }
+  }
+  function openChest(chest) {
+    chest.opened = true;
+    chestsOpened++;
+    spawnSparkles(chest.x + chest.width / 2, chest.y, '#FFD700', 14);
+    playChestSound();
+    addXP(chest.vault ? 40 : (chest.secret ? 25 : 10), chest.x, chest.y - 24);
+    if (chest.vault) {
+      // Vault chests (dungeon reward room) always pay out well.
+      const c = ri2(40, 90);
+      coinsCollected += c; totalCoinsAllTime += c;
+      addScore(c * 6, chest.x, chest.y - 10, '#BA68C8');
+      queueNotify('🏺 VAULT TREASURE!', '+' + c + ' coins');
+      return;
+    }
+    const roll = Math.random();
+    if (roll < 0.35) {
+      const c = ri2(10, 50);
+      coinsCollected += c; totalCoinsAllTime += c;
+      addScore(c * 5, chest.x, chest.y - 10, '#FFD700');
+      queueNotify('Treasure Chest!', '+' + c + ' coins');
+    } else if (roll < 0.6) {
+      const type = POWERUP_TYPES[Math.floor(Math.random() * POWERUP_TYPES.length)];
+      applyPowerup(type.key);
+      queueNotify('Treasure Chest!', 'Found ' + type.label + ' power-up!');
+    } else if (roll < 0.8) {
+      health = Math.min(MAX_HEALTH, health + 1);
+      queueNotify('Treasure Chest!', 'Extra life!');
+    } else {
+      addScore(300, chest.x, chest.y - 10, '#7CFC00');
+      queueNotify('Treasure Chest!', 'Score multiplier bonus!');
+    }
+  }
+  function ri2(a, b) { return Math.floor(Math.random() * (b - a + 1)) + a; }
+
+  function triggerCheckpoint(cp) {
+    if (cp.activated) return;
+    cp.activated = true;
+    checkpoint = { x: cp.x, distance: maxDistance, score, coins: coinsCollected };
+    queueNotify('🚩 CHECKPOINT', 'Progress saved');
+    playCheckpointSound();
+  }
+
+  // ---------------------------------------------------------------
+  // Game reset / init
+  // ---------------------------------------------------------------
+  function resetGame(fromCheckpoint) {
+    if (!fromCheckpoint) {
+      baseSeed = (Date.now() % 1e9) ^ (Math.floor(Math.random() * 1e9));
+      checkpoint = null;
+    }
+    chunks = [];
+    frameCount = 0;
+    meteors = [];
+    particles = [];
+    floatingTexts = [];
+    explosionEffects = [];
+    lastExplosionFrame = -999;
+    explosionChain = 0;
+    notifyQueue = [];
+    currentNotify = null;
+    notifyBanner.classList.remove('show');
+    dialogQueue = [];
+    currentDialog = null;
+    dialogBanner.classList.remove('show');
+    comboTextEl.classList.remove('show');
+    activeBoss = null;
+    bossBar.classList.remove('show');
+    powerups = { shield: false, speed: 0, magnet: 0, doubleJump: 0, invincible: 0 };
+    usedAirDoubleJump = false;
+    screenShake = 0; hitFlash = 0;
+    guardiansDefeated = 0;
+    pendingChoice = null;
+    journalOpen = false;
+    journalOverlay.classList.remove('show');
+    dungeonMode = false;
+    savedWorld = null;
+
+    if (fromCheckpoint && checkpoint) {
+      nextChunkIndex = Math.max(0, Math.floor(checkpoint.x / CHUNK_WIDTH) - 2);
+      camera.x = Math.max(0, checkpoint.x - 220);
+      player = createPlayer();
+      player.x = checkpoint.x; player.y = GROUND_TOP_Y - 200;
+      player.lastSafeX = player.x; player.lastSafeY = player.y;
+      coinsCollected = checkpoint.coins;
+      score = checkpoint.score;
+      maxDistance = checkpoint.distance;
+    } else {
+      nextChunkIndex = 0;
+      camera.x = 0;
+      player = createPlayer();
+      coinsCollected = 0;
+      score = 0;
+      maxDistance = 0;
+    }
+    camera.y = 0;
+    player.invTimer = 60;
+    keys.left = keys.right = keys.jump = false; keys.jumpPressed = false;
+    gameOver = false;
+    health = MAX_HEALTH;
+    combo = 0; comboTimer = 0; bestCombo = 0;
+    enemiesDefeated = 0; chestsOpened = 0; damageTakenThisRun = false;
+    runStartFrame = 0;
+    companion = Object.keys(story.defeatedBosses).length > 0 ? createCompanion() : null;
+    ensureChunksAhead();
+    overlay.style.display = 'none';
+  }
+
+  restartBtn.addEventListener('click', () => { paused = false; pauseOverlay.classList.remove('show'); pauseBtn.classList.add('show'); resetGame(false); });
+  continueBtn.addEventListener('click', () => { paused = false; pauseOverlay.classList.remove('show'); pauseBtn.classList.add('show'); resetGame(true); });
+  gameOverExitBtn.addEventListener('click', () => exitToMenu());
+
+  // ---------------------------------------------------------------
+  // Cinematic intro + animated main menu
+  // Runs entirely on top of the existing render/camera/audio/save
+  // systems above — it never touches update() or draw() internals,
+  // it only drives camera.x/camera.y, screenShake, and a couple of
+  // player fields the way normal gameplay already does, then adds
+  // one small overlay pass drawn after the regular frame.
+  // ---------------------------------------------------------------
+  let gamePhase = 'boot'; // boot -> loading -> cinematic -> menu -> playing
+  let cinematicT = 0;
+  let menuT = 0;
+  let menuNextEventAt = 300;
+  let mouseParallax = { x: 0, y: 0 };
+  let cineParticles = [];
+  let cineFlash = 0;
+  let cineEventFired = false;
+  let audioUnlocked = false;
+
+  function clamp01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+  function lerp(a, b, t) { return a + (b - a) * t; }
+  function easeOut(t) { return 1 - Math.pow(1 - t, 3); }
+
+  function unlockAudioOnce() {
+    if (audioUnlocked) return;
+    audioUnlocked = true;
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+    } catch (e) {}
+  }
+  window.addEventListener('keydown', unlockAudioOnce, { once: true });
+  window.addEventListener('pointerdown', unlockAudioOnce, { once: true });
+
+  document.getElementById('gameWrap').addEventListener('mousemove', (e) => {
+    if (gamePhase !== 'menu') return;
+    const rect = canvas.getBoundingClientRect();
+    mouseParallax.x = ((e.clientX - rect.left) / rect.width - 0.5) * 40;
+    mouseParallax.y = ((e.clientY - rect.top) / rect.height - 0.5) * 18;
+  });
+
+  function beginBoot() {
+    gamePhase = 'loading';
+    hudEl.style.display = 'none';
+    journalHintEl.style.display = 'none';
+    loadingScreen.style.display = 'flex';
+    resetGame(false);
+    running = true; // draw() now renders the world; loadingScreen hides it opaquely
+    requestAnimationFrame(() => { loadingBarFill.style.width = '100%'; });
+    setTimeout(() => {
+      loadingScreen.style.display = 'none';
+      if (localStorage.getItem('epx_intro_seen') === '1') enterMenu();
+      else enterCinematic();
+    }, 650);
+  }
+
+  function enterCinematic() {
+    gamePhase = 'cinematic';
+    cinematicT = 0;
+    cineEventFired = false;
+    cineFlash = 0;
+    cineParticles = [];
+    screenShake = 0;
+    player.animTimer = 0;
+    camera.x = player.x - 260;
+    camera.y = -300;
+    canvas.style.transform = 'scale(1)';
+    canvas.style.transformOrigin = '50% 50%';
+    logoScreen.classList.remove('show', 'showSub');
+    mainMenu.classList.remove('show');
+    cineBarTop.classList.add('show');
+    cineBarBottom.classList.add('show');
+    skipHint.classList.add('show');
+    cineClickCatcher.style.display = 'block';
+  }
+
+  function skipCinematic() {
+    if (gamePhase !== 'cinematic' || cinematicT < 20) return;
+    canvas.style.transform = 'scale(1)';
+    enterMenu();
+  }
+  cineClickCatcher.addEventListener('click', skipCinematic);
+
+  function updateCinematic() {
+    cinematicT++;
+    frameCount++;
+    player.animTimer++;
+    if (player.landTimer > 0) player.landTimer--;
+
+    // ambient glowing particles drifting in from the dark
+    if (cinematicT < 220 && cinematicT % 3 === 0 && cineParticles.length < 70) {
+      cineParticles.push({
+        x: W / 2 + (Math.random() - 0.5) * W * 1.5,
+        y: H / 2 + (Math.random() - 0.5) * H * 1.5,
+        tx: W / 2 + (Math.random() - 0.5) * 60,
+        ty: H / 2 + (Math.random() - 0.5) * 60,
+        life: 1, r: Math.random() * 1.6 + 0.6
+      });
+    }
+    for (const p of cineParticles) {
+      p.x += (p.tx - p.x) * 0.012;
+      p.y += (p.ty - p.y) * 0.012;
+      p.life -= 0.006;
+    }
+    cineParticles = cineParticles.filter(p => p.life > 0);
+
+    const basePx = player.x - 260;
+
+    if (cinematicT < 60) {
+      camera.x = basePx; camera.y = -300;
+    } else if (cinematicT < 220) {
+      const t = easeOut(clamp01((cinematicT - 60) / 160));
+      camera.y = lerp(-300, 0, t);
+      camera.x = basePx;
+    } else if (cinematicT < 360) {
+      const t = easeOut(clamp01((cinematicT - 220) / 140));
+      camera.x = lerp(basePx, player.x - 140, t);
+      camera.y = 0;
+      const zoom = lerp(1, 1.3, t);
+      const originX = ((player.x + player.width / 2) - camera.x) / W * 100;
+      const originY = ((player.y + player.height / 2) - camera.y) / H * 100;
+      canvas.style.transformOrigin = originX + '% ' + originY + '%';
+      canvas.style.transform = 'scale(' + zoom.toFixed(3) + ')';
+      if (cinematicT === 260) player.facing = -1;
+      if (cinematicT === 300) player.facing = 1;
+      if (cinematicT > 330) player.x += 0.5;
+    } else if (cinematicT < 480) {
+      const t = easeOut(clamp01((cinematicT - 360) / 60));
+      canvas.style.transform = 'scale(' + lerp(1.3, 1, t).toFixed(3) + ')';
+      camera.x = lerp(player.x - 140, player.x - 260, t);
+      if (!cineEventFired && cinematicT > 410) {
+        cineEventFired = true;
+        cineFlash = 1;
+        screenShake = 16;
+        player.facing = 1;
+        playExplosionSound(true);
+      }
+    } else {
+      canvas.style.transform = 'scale(1)';
+      camera.x = player.x - 260;
+    }
+
+    if (screenShake > 0) screenShake *= 0.9;
+    if (cineFlash > 0) cineFlash -= 0.03;
+
+    if (cinematicT === 522) { logoScreen.classList.add('show'); playAchievementSound(); }
+    if (cinematicT === 572) logoScreen.classList.add('showSub');
+    if (cinematicT >= 740) enterMenu();
+  }
+
+  function enterMenu() {
+    gamePhase = 'menu';
+    menuT = 0;
+    menuNextEventAt = menuT + 300 + Math.random() * 300;
+    cineBarTop.classList.remove('show');
+    cineBarBottom.classList.remove('show');
+    skipHint.classList.remove('show');
+    cineClickCatcher.style.display = 'none';
+    logoScreen.classList.remove('show', 'showSub');
+    canvas.style.transform = 'scale(1)';
+    screenShake = 0; cineFlash = 0;
+    camera.x = Math.max(0, player.x - 300);
+    camera.y = 0;
+    mainMenu.classList.add('show');
+    try { localStorage.setItem('epx_intro_seen', '1'); } catch (e) {}
+  }
+
+  function spawnMenuEvent() {
+    const kind = Math.random();
+    if (kind < 0.5) {
+      cineParticles.push({ x: -20, y: 40 + Math.random() * 90, vx: 7, vy: 2.2, life: 1, r: 2, shoot: true });
+    } else {
+      if (Math.random() < 0.5) player.facing *= -1;
+    }
+  }
+
+  function updateMenuScene() {
+    menuT++;
+    frameCount++;
+    player.animTimer++;
+    if (player.landTimer > 0) player.landTimer--;
+
+    const targetX = Math.max(0, player.x - 300) + mouseParallax.x;
+    camera.x += (targetX - camera.x) * 0.03;
+    camera.y += (mouseParallax.y * 0.5 - camera.y) * 0.03;
+
+    if (menuT > menuNextEventAt) {
+      menuNextEventAt = menuT + 400 + Math.random() * 500;
+      spawnMenuEvent();
+    }
+    for (const p of cineParticles) {
+      if (p.shoot) { p.x += p.vx; p.y += p.vy; p.life -= 0.012; }
+      else { p.life -= 0.01; }
+    }
+    cineParticles = cineParticles.filter(p => p.life > 0);
+  }
+
+  function drawIntroOverlay() {
+    if (gamePhase === 'cinematic') {
+      if (cinematicT < 220) {
+        const t = cinematicT < 60 ? 0 : easeOut(clamp01((cinematicT - 60) / 160));
+        ctx.save();
+        ctx.globalAlpha = 1 - t;
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, W, H);
+        ctx.restore();
+      }
+      ctx.save();
+      for (const p of cineParticles) {
+        ctx.globalAlpha = Math.max(0, p.life) * 0.9;
+        ctx.fillStyle = '#FFF7D6';
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+      if (cinematicT > 380 && cinematicT < 480) {
+        ctx.save();
+        ctx.globalAlpha = 0.5 + 0.3 * Math.sin(cinematicT * 0.5);
+        ctx.fillStyle = '#FFAB40';
+        ctx.beginPath(); ctx.arc(W * 0.74, H * 0.3, 10, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+      if (cineFlash > 0) {
+        ctx.save();
+        ctx.globalAlpha = Math.min(0.6, cineFlash);
+        ctx.fillStyle = '#FFE0B2';
+        ctx.fillRect(0, 0, W, H);
+        ctx.restore();
+      }
+      if (cinematicT >= 470 && cinematicT < 540) {
+        const t = clamp01((cinematicT - 470) / 70);
+        const cover = t < 0.5 ? t * 2 : 1;
+        const cell = 24;
+        ctx.save();
+        ctx.fillStyle = '#000';
+        for (let y = 0; y < H; y += cell) {
+          for (let x = 0; x < W; x += cell) {
+            const seed = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+            if (seed - Math.floor(seed) < cover) ctx.fillRect(x, y, cell, cell);
+          }
+        }
+        ctx.restore();
+      } else if (cinematicT >= 540) {
+        ctx.save(); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); ctx.restore();
+      }
+    } else if (gamePhase === 'menu') {
+      ctx.save();
+      for (const p of cineParticles) {
+        ctx.globalAlpha = Math.max(0, p.life);
+        ctx.fillStyle = '#FFF9C4';
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+        if (p.shoot) {
+          ctx.globalAlpha = Math.max(0, p.life) * 0.5;
+          ctx.fillRect(p.x - 14, p.y - 1, 14, 2);
+        }
+      }
+      ctx.restore();
+      ctx.save();
+      const grad = ctx.createRadialGradient(W / 2, H / 2, H * 0.3, W / 2, H / 2, H * 0.9);
+      grad.addColorStop(0, 'rgba(0,0,0,0)');
+      grad.addColorStop(1, 'rgba(0,0,0,0.35)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+    }
+  }
+
+  menuStartBtn.addEventListener('click', () => {
+    mainMenu.classList.remove('show');
+    canvas.style.transform = 'scale(1)';
+    gamePhase = 'playing';
+    running = true;
+    paused = false;
+    pauseOverlay.classList.remove('show');
+    resetGame(false);
+    hudEl.style.display = '';
+    journalHintEl.style.display = '';
+    pauseBtn.classList.add('show');
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+  });
+  menuJournalBtn.addEventListener('click', () => toggleJournal());
+  menuIntroBtn.addEventListener('click', () => {
+    mainMenu.classList.remove('show');
+    enterCinematic();
+  });
+  menuSoundBtn.addEventListener('click', () => {
+    soundOn = !soundOn;
+    menuSoundBtn.textContent = soundOn ? '🔊 SOUND: ON' : '🔇 SOUND: OFF';
+  });
+
+  // ---------------------------------------------------------------
+  // Fullscreen (⛶) — toggles the #fsStage wrapper (which contains
+  // #gameWrap) into the browser's Fullscreen API, with cross-browser
+  // prefix fallbacks.
+  // We fullscreen #fsStage rather than #gameWrap itself: the browser's
+  // UA stylesheet forces the *actual* fullscreen element to
+  // width:100%/height:100%/transform:none (with !important), which
+  // would silently cancel any scale transform applied to it. By
+  // fullscreening the wrapper instead, #gameWrap stays a normal,
+  // unrestricted element that our JS-driven scale transform can still
+  // resize/center freely — #fsStage just becomes a flex box that
+  // centers it (see CSS).
+  // Does not touch physics, generation, enemies or progression —
+  // purely a display-mode + CSS-scale feature layered on top.
+  // ---------------------------------------------------------------
+  const BASE_W = canvas.width, BASE_H = canvas.height;
+  const fsButtons = [menuFullscreenBtn, pauseFullscreenBtn];
+  const fsStage = document.getElementById('fsStage');
+
+  // Whether the *API itself* exists at all (true on any modern browser,
+  // even inside a restricted preview/iframe — presence of the method,
+  // not document.fullscreenEnabled, which some embedded previews report
+  // as false even though the API is technically defined).
+  function fsApiExists() {
+    return !!(fsStage.requestFullscreen || fsStage.webkitRequestFullscreen ||
+               fsStage.msRequestFullscreen);
+  }
+  function currentFsElement() {
+    return document.fullscreenElement || document.webkitFullscreenElement ||
+           document.msFullscreenElement || null;
+  }
+  function requestFs(el) {
+    const fn = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
+    if (fn) return fn.call(el);
+    return Promise.reject(new Error('Fullscreen API not available'));
+  }
+  function exitFs() {
+    const fn = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
+    if (fn) return fn.call(document);
+  }
+
+  function flashFsMessage(text) {
+    notifyTitle.textContent = '⛶';
+    notifySub.textContent = text;
+    notifyBanner.classList.add('show');
+    clearTimeout(flashFsMessage._t);
+    flashFsMessage._t = setTimeout(() => notifyBanner.classList.remove('show'), 2600);
+  }
+
+  function toggleFullscreen() {
+    playBeepSound(950);
+    try {
+      if (!currentFsElement()) {
+        const req = requestFs(fsStage);
+        if (req && req.catch) {
+          req.catch(() => {
+            flashFsMessage('Fullscreen blocked here — open this file in its own browser tab to use it.');
+          });
+        }
+      } else {
+        exitFs();
+      }
+    } catch (e) {
+      flashFsMessage('Fullscreen blocked here — open this file in its own browser tab to use it.');
+    }
+  }
+
+  function updateFullscreenButtons() {
+    const isFs = !!currentFsElement();
+    fsButtons.forEach(btn => {
+      if (!btn) return;
+      btn.textContent = isFs ? '✕ EXIT FULLSCREEN' : '⛶ FULLSCREEN';
+      btn.classList.toggle('active', isFs);
+    });
+  }
+
+  // Centers & scales #gameWrap via position:fixed + translate(-50%,-50%)
+  // + scale. Deliberately NOT relying on the fullscreen ancestor's
+  // display/flex behavior - browsers force `display:block !important`
+  // (plus width/height/margin/transform resets) on whichever element
+  // is actually fullscreened, which would otherwise stretch a
+  // width:auto block child (#gameWrap) to 100% of that container
+  // before our scale even applies, blowing up the size. Fixed
+  // positioning + explicit pixel dimensions sidesteps all of that:
+  // #gameWrap keeps its true 960x540 box and is centered/scaled
+  // relative to the viewport regardless of what the browser does to
+  // #fsStage. The game's internal coordinate system, camera and
+  // existing cinematic canvas.style.transform effects are untouched.
+  function resizeGameWrap() {
+    if (currentFsElement()) {
+      const scale = Math.min(window.innerWidth / BASE_W, window.innerHeight / BASE_H);
+      gameWrap.style.position = 'fixed';
+      gameWrap.style.top = '50%';
+      gameWrap.style.left = '50%';
+      gameWrap.style.width = BASE_W + 'px';
+      gameWrap.style.height = BASE_H + 'px';
+      gameWrap.style.margin = '0';
+      gameWrap.style.transform = 'translate(-50%, -50%) scale(' + scale + ')';
+      gameWrap.style.transformOrigin = 'center center';
+    } else {
+      gameWrap.style.position = '';
+      gameWrap.style.top = '';
+      gameWrap.style.left = '';
+      gameWrap.style.width = '';
+      gameWrap.style.height = '';
+      gameWrap.style.margin = '';
+      gameWrap.style.transform = '';
+      gameWrap.style.transformOrigin = '';
+    }
+  }
+
+  function initFullscreenSupport() {
+    if (!fsApiExists()) {
+      // Truly no Fullscreen API at all (very old browser) — hide gracefully.
+      fsButtons.forEach(btn => { if (btn) btn.classList.add('hidden'); });
+      return;
+    }
+    fsButtons.forEach(btn => { if (btn) btn.addEventListener('click', toggleFullscreen); });
+    ['fullscreenchange', 'webkitfullscreenchange', 'msfullscreenchange'].forEach(evt => {
+      document.addEventListener(evt, () => {
+        updateFullscreenButtons();
+        resizeGameWrap();
+      });
+    });
+    window.addEventListener('resize', () => { if (currentFsElement()) resizeGameWrap(); });
+  }
+  initFullscreenSupport();
+
+  // ---------------------------------------------------------------
+  // Pause & exit-to-menu (gameplay only)
+  // ---------------------------------------------------------------
+  function togglePause() {
+    if (gamePhase !== 'playing' || gameOver || journalOpen) return;
+    paused = !paused;
+    pauseOverlay.classList.toggle('show', paused);
+  }
+  function exitToMenu() {
+    paused = false;
+    pauseOverlay.classList.remove('show');
+    journalOpen = false;
+    journalOverlay.classList.remove('show');
+    gameOver = false;
+    overlay.style.display = 'none';
+    pauseBtn.classList.remove('show');
+    hudEl.style.display = 'none';
+    journalHintEl.style.display = 'none';
+    keys.left = keys.right = keys.jump = false; keys.jumpPressed = false;
+    enterMenu();
+  }
+  pauseBtn.addEventListener('click', togglePause);
+  resumeBtn.addEventListener('click', togglePause);
+  pauseJournalBtn.addEventListener('click', () => toggleJournal());
+  exitToMenuBtn.addEventListener('click', exitToMenu);
+
+  // ---------------------------------------------------------------
+  // Update
+  // ---------------------------------------------------------------
+  function update() {
+    if (!running) return;
+    updateNotify();
+    updateDialogue();
+    if (gameOver) return;
+    frameCount++;
+    if (!dungeonMode) {
+      ensureChunksAhead();
+      pruneChunksBehind();
+    }
+
+    const curBiome = dungeonMode ? DUNGEON_BIOME : biomeAt(Math.floor(player.x / CHUNK_WIDTH));
+
+    // biome-entry notification (first-ever visit shows the chapter card)
+    if (!dungeonMode) {
+      const curBiomeIdx = biomeIndexAt(Math.floor(player.x / CHUNK_WIDTH));
+      const curLoop = Math.floor(Math.floor(player.x / CHUNK_WIDTH) / (CHUNKS_PER_BIOME * BIOMES.length));
+      if (curBiomeIdx !== lastBiomeIdxSeen) {
+        lastBiomeIdxSeen = curBiomeIdx;
+        if (curLoop === 0 && !story.visitedBiomes[curBiome.key]) {
+          story.visitedBiomes[curBiome.key] = true;
+          saveStory();
+          const chap = CHAPTERS.find(c => c.biome === curBiome.key);
+          if (chap) queueNotify(chap.title, chap.blurb);
+          else queueNotify(curBiome.name, 'A new region unfolds...');
+        } else if (curLoop > 0 && !story.chapterSeenFinal) {
+          story.chapterSeenFinal = true;
+          saveStory();
+          queueNotify(FINAL_CHAPTER.title, FINAL_CHAPTER.blurb);
+        } else {
+          queueNotify(curBiome.name, 'A new region unfolds...');
+        }
+      }
+    }
+
+    // speed multiplier from powerup / biome friction
+    const speedMult = powerups.speed > 0 ? 1.6 : 1;
+    const curMoveSpeed = MOVE_SPEED * speedMult;
+
+    // horizontal input (with slip on ice)
+    let desiredVx = 0;
+    if (keys.left && !keys.right) { desiredVx = -curMoveSpeed; player.facing = -1; }
+    else if (keys.right && !keys.left) { desiredVx = curMoveSpeed; player.facing = 1; }
+    if (player.onSlippery && player.onGround) {
+      player.vx += (desiredVx - player.vx) * 0.08;
+      if (Math.abs(player.vx) < 0.05 && desiredVx === 0) player.vx = 0;
+    } else {
+      player.vx = desiredVx;
+    }
+
+    // jump (temporary power-up double jump, or the permanent story ability)
+    if (keys.jumpPressed) {
+      if (player.onGround) {
+        player.vy = JUMP_STRENGTH;
+        player.onGround = false;
+        usedAirDoubleJump = false;
+        tone(660, 0.1, 'square', 0, 0.15);
+      } else if ((powerups.doubleJump > 0 || story.abilities.doubleJump) && !usedAirDoubleJump) {
+        player.vy = JUMP_STRENGTH * 0.85;
+        usedAirDoubleJump = true;
+        spawnSparkles(player.x + player.width / 2, player.y + player.height, '#AB47BC', 6);
+        tone(880, 0.1, 'square', 0, 0.15);
+      }
+      keys.jumpPressed = false;
+    }
+
+    // dash — permanent story ability, short burst + brief invincibility
+    if (player.dashCooldown > 0) player.dashCooldown--;
+    if (player.dashTimer > 0) player.dashTimer--;
+    if (keys.dashPressed) {
+      if (story.abilities.dash && player.dashCooldown <= 0 && player.dashTimer <= 0) {
+        player.dashTimer = 10;
+        player.dashCooldown = 55;
+        player.vy = Math.min(player.vy, 0); // clean burst start — cancels any existing fall speed once
+        player.invTimer = Math.max(player.invTimer, 10);
+        spawnSparkles(player.x + player.width / 2, player.y + player.height / 2, '#FFE082', 10);
+        tone(300, 0.08, 'square', 0, 0.18);
+        tone(500, 0.08, 'square', 0.04, 0.15);
+      }
+      keys.dashPressed = false;
+    }
+    if (player.dashTimer > 0) {
+      player.vx = player.facing * MOVE_SPEED * 3.2;
+    }
+
+    // gravity — always applies, including mid-dash, so a dash that doesn't
+    // land the player on solid ground still lets them fall for real
+    player.vy += GRAVITY;
+    if (player.vy > 22) player.vy = 22;
+
+    // sky-world gentle wind while airborne
+    if (curBiome.key === 'sky' && !player.onGround) {
+      player.vx += Math.sin(frameCount * 0.01) * 0.03;
+    }
+
+    // --- horizontal movement + pipe side collision ---
+    // Sub-stepped so that sprinting/dashing (high vx) can't skip over a pit in a
+    // single frame. At dash speed the player can move ~15px per frame, which is
+    // close to the width of the narrowest generated gap (one tile = 40px) — a
+    // single end-of-frame ground sample can land with one foot already past the
+    // far edge while the other foot never got sampled while it was over the gap,
+    // producing an "invisible bridge" across the pit. Sampling ground support at
+    // every small sub-step closes that hole without changing movement feel.
+    const HORIZ_SUBSTEP = 8; // px — smaller than the smallest generated gap tile
+    const moveSteps = Math.max(1, Math.ceil(Math.abs(player.vx) / HORIZ_SUBSTEP));
+    const stepDx = player.vx / moveSteps;
+
+    const nearPipes = [];
+    for (const c of chunks) for (const p of c.pipes) {
+      if (Math.abs(p.x - player.x) < TILE * 3) nearPipes.push(p);
+    }
+
+    let sawGapUnderfootDuringMove = false;
+    for (let step = 0; step < moveSteps; step++) {
+      let nextX = player.x + stepDx;
+
+      // pipe side collision, resolved per sub-step so fast movement can't tunnel through pipes
+      const testRectH = { x: nextX, y: player.y, width: player.width, height: player.height };
+      for (const p of nearPipes) {
+        if (rectsOverlap(testRectH, p) && player.y + player.height > p.y + 6) {
+          if (stepDx > 0) nextX = p.x - player.width;
+          else if (stepDx < 0) nextX = p.x + p.width;
+        }
+      }
+      player.x = nextX;
+      if (player.x < 0) player.x = 0;
+
+      // sample ground support at this intermediate x/feet position (not just the
+      // player's center — both foot corners, matching the final check below)
+      if (player.vy >= 0 && player.y + player.height >= GROUND_TOP_Y - 2) {
+        const leftSolid = isSolidGroundAt(player.x + 4);
+        const rightSolid = isSolidGroundAt(player.x + player.width - 4);
+        if (!leftSolid && !rightSolid) sawGapUnderfootDuringMove = true;
+      }
+    }
+
+    // --- vertical movement ---
+    player.y += player.vy;
+    player.onGround = false;
+    player.fullyGrounded = false;
+    player.onSlippery = false;
+
+    // ground collision (checks both feet corners so straddling a gap edge works).
+    // If the sub-stepped horizontal pass above ever found the player fully over a
+    // gap (both feet unsupported at some intermediate x), don't let this
+    // final-position check paper over it and snap them onto solid ground on the
+    // far side — let gravity carry them down into the pit instead, same as if
+    // they'd walked there at normal speed.
+    if (player.vy >= 0 && !sawGapUnderfootDuringMove) {
+      const feetY = player.y + player.height;
+      // Only snap onto the ground if the player was at/above the surface
+      // BEFORE this frame's vertical move too — i.e. this is a genuine
+      // landing-from-above, not a player who is already sunk below the
+      // ground line (mid-fall over a gap) whose foot just grazed solid
+      // ground sideways at speed. Without this guard, a fast-moving player
+      // (sprint/dash) can clear a whole pit because the far edge catches
+      // them before gravity has pulled them down far enough to register
+      // as "fallen" — same "coming from above" rule the platform-landing
+      // check below already uses.
+      const feetYPrev = feetY - player.vy;
+      if (feetY >= GROUND_TOP_Y && feetYPrev <= GROUND_TOP_Y + 1) {
+        const leftSolid = isSolidGroundAt(player.x + 4);
+        const rightSolid = isSolidGroundAt(player.x + player.width - 4);
+        if (leftSolid || rightSolid) {
+          player.y = GROUND_TOP_Y - player.height;
+          player.vy = 0;
+          if (!player.onGround) {
+            spawnDust(player.x + player.width / 2, GROUND_TOP_Y, 'rgba(255,255,255,0.5)');
+            player.landTimer = 8;
+          }
+          player.onGround = true;
+          player.fullyGrounded = leftSolid && rightSolid;
+          usedAirDoubleJump = false;
+          player.onSlippery = curBiome.key === 'ice';
+        }
+      }
+    }
+
+    // platform collisions (land on top only) + moving platform logic
+    for (const c of chunks) {
+      if (c.startX > player.x + 400 || c.endX < player.x - 400) continue;
+      for (const p of c.platforms) {
+        updatePlatformMotion(p);
+        const feetY = player.y + player.height;
+        const withinX = player.x + player.width > p.x && player.x < p.x + p.width;
+        if (withinX && player.vy >= 0 && feetY >= p.y && feetY - player.vy <= p.y + 1 && p.fallState < 2) {
+          player.y = p.y - player.height;
+          if (p.moveType === 'bounce') {
+            player.vy = JUMP_STRENGTH * 1.55;
+            spawnSparkles(player.x + player.width / 2, p.y, '#7CFC00', 6);
+            tone(500, 0.12, 'triangle', 0, 0.2);
+          } else {
+            player.vy = 0;
+            player.onGround = true;
+            player.fullyGrounded = player.x >= p.x && player.x + player.width <= p.x + p.width;
+            usedAirDoubleJump = false;
+            player.onSlippery = p.slippery;
+            if (p.moveType === 'h') player.x += p.dx || 0;
+            if (p.moveType === 'fall' && p.fallState === 0) { p.fallState = 1; p.fallTimer = 22; }
+          }
+        }
+      }
+      // pipe top landing
+      for (const p of c.pipes) {
+        const feetY = player.y + player.height;
+        const withinX = player.x + player.width > p.x && player.x < p.x + p.width;
+        if (withinX && player.vy >= 0 && feetY >= p.y && feetY - player.vy <= p.y + 1) {
+          player.y = p.y - player.height;
+          player.vy = 0;
+          player.onGround = true;
+          player.fullyGrounded = player.x >= p.x && player.x + player.width <= p.x + p.width;
+          usedAirDoubleJump = false;
+        }
+      }
+    }
+
+    // remember the last spot the player stood safely, for pit respawns
+    if (player.onGround && player.fullyGrounded) {
+      player.lastSafeX = player.x;
+      player.lastSafeY = player.y;
+    }
+
+    // fell into a pit / hazard gap
+    if (player.y > GROUND_TOP_Y + 260) {
+      handlePlayerFall();
+      return;
+    }
+
+    // --- coins / powerups / enemies / chests / checkpoints (nearby chunks only) ---
+    let foundBoss = null;
+    for (const c of chunks) {
+      if (c.startX > player.x + 500 || c.endX < player.x - 500) continue;
+
+      for (const coin of c.coins) {
+        if (!coin.collected) {
+          coin.angle += 0.08;
+          // magnet pull
+          if (powerups.magnet > 0) {
+            const dx = (player.x + player.width / 2) - coin.x, dy = (player.y + player.height / 2) - coin.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist < 150 && dist > 4) { coin.x += dx / dist * 6; coin.y += dy / dist * 6; }
+          }
+          const circ = { x: coin.x, y: coin.y, radius: 10 };
+          if (rectCircleColliding(player, circ)) {
+            coin.collected = true;
+            const bonus = coin.secretBonus ? 9 : 1;
+            coinsCollected += bonus;
+            totalCoinsAllTime += bonus;
+            spawnSparkles(coin.x, coin.y, coin.secretBonus ? '#FFE082' : '#FFF59D', coin.secretBonus ? 16 : 8);
+            playCoinSound();
+            bumpCombo();
+            addScore((10 + combo * 2) * bonus, coin.x, coin.y, '#FFD700');
+            if (coin.secretBonus) queueNotify('✨ SECRET FOUND!', 'A dash-only route paid off');
+          }
+        }
+      }
+
+      for (const pu of c.powerups) {
+        if (!pu.collected) {
+          pu.bob += 0.05;
+          const circ = { x: pu.x, y: pu.y + Math.sin(pu.bob) * 5, radius: 12 };
+          if (rectCircleColliding(player, circ)) {
+            pu.collected = true;
+            applyPowerup(pu.type);
+            spawnSparkles(pu.x, pu.y, '#7CFC00');
+          }
+        }
+      }
+
+      for (const chest of c.chests) {
+        if (!chest.opened) {
+          const rect = { x: chest.x, y: chest.y, width: chest.width, height: chest.height };
+          if (rectsOverlap(player, rect)) openChest(chest);
+        }
+      }
+
+      if (c.checkpoint && !c.checkpoint.activated) {
+        const rect = { x: c.checkpoint.x, y: c.checkpoint.y, width: c.checkpoint.width, height: c.checkpoint.height };
+        if (rectsOverlap(player, rect)) triggerCheckpoint(c.checkpoint);
+      }
+
+      // NPCs — talk once, on approach, no button needed (keeps the pace fast)
+      for (const npc of c.npcs) {
+        npc.bob += 0.04;
+        if (!npc.talked && Math.abs((player.x + player.width / 2) - (npc.x + npc.width / 2)) < 50) {
+          npc.talked = true;
+          const ctxInfo = {
+            biomeKey: c.biome.key,
+            bossDefeated: !!story.defeatedBosses[c.biome.key],
+            hasDoubleJump: story.abilities.doubleJump,
+            hasDash: story.abilities.dash,
+            loop: Math.floor(c.index / (CHUNKS_PER_BIOME * BIOMES.length))
+          };
+          showDialogue(npc.personality.icon + ' ' + npc.personality.name, npc.personality.line(ctxInfo));
+          if (Math.random() < 0.3) { coinsCollected += 5; totalCoinsAllTime += 5; addScore(5, npc.x, npc.y - 20, '#FFD700'); }
+        }
+      }
+
+      // Lore tablets — one-time pickup, short line, small XP
+      for (const item of (c.lore || [])) {
+        if (!item.collected) {
+          item.bob += 0.04;
+          const rect = { x: item.x, y: item.y, width: item.width, height: item.height };
+          if (rectsOverlap(player, rect)) {
+            item.collected = true;
+            story.discoveries.lore = (story.discoveries.lore || 0) + 1;
+            spawnSparkles(item.x + item.width / 2, item.y, '#CE93D8', 12);
+            playChestSound();
+            queueNotify('📜 ANCIENT TABLET', item.text);
+            addXP(15, item.x, item.y - 20);
+          }
+        }
+      }
+
+      // Mysterious landmarks — proximity discovery, permanent, no combat
+      for (const lm of (c.landmarks || [])) {
+        if (!lm.discovered && Math.abs((player.x + player.width / 2) - lm.x) < 90) {
+          lm.discovered = true;
+          story.discoveries.landmarks = (story.discoveries.landmarks || 0) + 1;
+          spawnSparkles(lm.x, lm.y, '#FFD700', 16);
+          playAchievementSound();
+          queueNotify('✨ DISCOVERY!', lm.icon + ' ' + lm.name);
+          addXP(40, lm.x, lm.y - 30);
+        }
+      }
+
+      // Wayshrines — a real choice moment (safe vs secret route)
+      for (const sh of (c.shrines || [])) {
+        if (!sh.used) {
+          sh.bob += 0.03;
+          const dist = Math.abs((player.x + player.width / 2) - sh.x);
+          if (!pendingChoice && dist < 55) {
+            pendingChoice = sh;
+            showDialogue('🔮 Wayshrine', 'Choose: [1] Safe & small  —  [2] Risky & bigger');
+          } else if (pendingChoice === sh && dist > 300) {
+            pendingChoice = null; // walked away without choosing
+          }
+        }
+      }
+
+      // Dungeon door — rare, in the open world only. Walking in
+      // starts a self-contained multi-room dungeon (see enterDungeon).
+      for (const dd of (c.dungeonDoors || [])) {
+        if (!dd.used) {
+          dd.glow += 0.05;
+          const rect = { x: dd.x, y: dd.y, width: dd.width, height: dd.height };
+          if (rectsOverlap(player, rect)) enterDungeon(dd);
+        }
+      }
+
+      // Dungeon switches — touch to activate; when every switch in
+      // the room is on, its linked gate (a pipe) stops blocking.
+      for (const sw of (c.switches || [])) {
+        if (!sw.activated) {
+          const rect = { x: sw.x, y: sw.y, width: sw.width, height: sw.height };
+          if (rectsOverlap(player, rect)) {
+            sw.activated = true;
+            spawnSparkles(sw.x + sw.width / 2, sw.y, '#BA68C8', 10);
+            playCheckpointSound();
+            const allOn = c.switches.every(s => s.activated);
+            if (allOn && sw.gate) {
+              const gi = c.pipes.indexOf(sw.gate);
+              if (gi !== -1) c.pipes.splice(gi, 1);
+              spawnExplosion(sw.gate.x, sw.gate.y + sw.gate.height / 2, 'small');
+              queueNotify('The gate opens', '');
+            }
+          }
+        }
+      }
+
+      // Dungeon exit — reached the end of the vault room
+      if (c.dungeonExit && !c.dungeonExit.used) {
+        c.dungeonExit.glow += 0.05;
+        const ex = c.dungeonExit;
+        const rect = { x: ex.x, y: ex.y, width: ex.width, height: ex.height };
+        if (rectsOverlap(player, rect)) { ex.used = true; exitDungeon(); return; }
+      }
+
+      // Boss (guardian) encounter
+      if (c.boss) {
+        if (c.boss.alive) updateBoss(c.boss, c);
+        if ((c.boss.alive || c.boss.squish > 0) && Math.abs(player.x - c.boss.x) < 650) foundBoss = c.boss;
+      }
+
+      // event trigger (once, when player enters chunk range)
+      if (c.event && !c.eventTriggered && player.x >= c.startX) {
+        c.eventTriggered = true;
+        triggerEvent(c);
+      }
+
+      for (const en of c.enemies) {
+        if (!en.alive) continue;
+        en.x += en.speed * en.dir;
+        if (en.x < en.minX) { en.x = en.minX; en.dir = 1; }
+        if (en.x > en.maxX) { en.x = en.maxX; en.dir = -1; }
+        const circ = { x: en.x, y: en.y, radius: en.radius };
+        if (rectCircleColliding(player, circ)) {
+          const stompY = player.y + player.height;
+          const isStomp = player.vy > 2 && stompY - player.vy <= en.y - en.radius * 0.3;
+          if (isStomp || powerups.invincible > 0) {
+            en.hp = (en.hp || 1) - 1;
+            spawnSparkles(en.x, en.y, curBiome.enemy);
+            playStompSound();
+            if (isStomp) { player.vy = JUMP_STRENGTH * 0.6; }
+            if (en.hp <= 0) {
+              en.alive = false;
+              en.squish = 1;
+              enemiesDefeated++;
+              bumpCombo();
+              addScore(25 + combo * 3, en.x, en.y, '#FFAB40');
+              coinsCollected += 2; totalCoinsAllTime += 2;
+            } else {
+              spawnFloatingText(en.x, en.y - 20, 'HIT!', '#fff');
+            }
+          } else {
+            takeDamage(1, player.x < en.x ? -1 : 1);
+            return;
+          }
+        }
+      }
+
+      // ------------------------------------------------------------
+      // Hazards: mines & walking bombs
+      // ------------------------------------------------------------
+      for (const hz of (c.hazards || [])) {
+        if (hz.exploded) continue;
+
+        if (hz.type === 'mine') {
+          hz.blink += 0.12;
+          const dx = (player.x + player.width / 2) - hz.x, dy = (player.y + player.height / 2) - hz.y;
+          const dist = Math.hypot(dx, dy);
+          if (hz.state === 'idle') {
+            if (dist < 46) {
+              hz.state = 'armed';
+              hz.armTimer = 24; // ~0.4s readable warning before it goes off
+              playBeepSound(500);
+            }
+          } else if (hz.state === 'armed') {
+            hz.armTimer--;
+            if (hz.armTimer % 6 === 0) playBeepSound(700 + (24 - hz.armTimer) * 20);
+            if (hz.armTimer <= 0) {
+              hz.exploded = true;
+              spawnExplosion(hz.x, hz.y, 'small');
+            }
+          }
+        } else if (hz.type === 'bomb') {
+          if (!hz.alive) continue;
+          const dx = (player.x + player.width / 2) - hz.x, dy = (player.y + player.height / 2) - hz.y;
+          const dist = Math.hypot(dx, dy);
+
+          if (hz.state === 'patrol') {
+            hz.x += hz.speed * hz.dir;
+            if (hz.x < hz.minX) { hz.x = hz.minX; hz.dir = 1; }
+            if (hz.x > hz.maxX) { hz.x = hz.maxX; hz.dir = -1; }
+            if (dist < hz.detectRadius) { hz.state = 'chasing'; }
+          } else if (hz.state === 'chasing') {
+            const chaseSpeed = hz.variant === 'fast' ? hz.speed * 1.3 : hz.speed;
+            hz.x += dx > 0 ? chaseSpeed : -chaseSpeed;
+            hz.x = Math.max(hz.minX - 40, Math.min(hz.maxX + 40, hz.x));
+            if (dist < 34) { hz.state = 'armed'; hz.armTimer = 30; }
+          } else if (hz.state === 'armed') {
+            hz.armTimer--;
+            if (hz.armTimer % 6 === 0) playBeepSound(600 + (30 - hz.armTimer) * 25);
+            if (hz.armTimer <= 0) {
+              hz.alive = false; hz.exploded = true;
+              spawnExplosion(hz.x, hz.y, 'medium');
+            }
+          }
+
+          // stomp defeats it safely (before it explodes), like a normal enemy
+          const circ = { x: hz.x, y: hz.y, radius: hz.radius };
+          if (hz.alive && rectCircleColliding(player, circ)) {
+            const stompY = player.y + player.height;
+            const isStomp = player.vy > 2 && stompY - player.vy <= hz.y - hz.radius * 0.3;
+            if ((isStomp || powerups.invincible > 0) && hz.state !== 'armed') {
+              hz.alive = false; hz.exploded = true;
+              spawnSparkles(hz.x, hz.y, '#FFD54F', 10);
+              playStompSound();
+              if (isStomp) player.vy = JUMP_STRENGTH * 0.6;
+              bumpCombo();
+              addScore(30 + combo * 3, hz.x, hz.y, '#FFAB40');
+            } else if (hz.state !== 'armed') {
+              hz.state = 'armed'; hz.armTimer = 8; // touched without stomping: quick fuse
+            }
+          }
+        }
+      }
+    }
+
+    activeBoss = foundBoss;
+    updateCompanion();
+    if (activeBoss) {
+      bossBar.classList.add('show');
+      bossName.textContent = activeBoss.name + (activeBoss.loop > 0 ? ' (Awakened)' : '');
+      bossBarFill.style.width = Math.max(0, (activeBoss.hp / activeBoss.maxHp) * 100) + '%';
+    } else {
+      bossBar.classList.remove('show');
+    }
+
+    // meteor shower hazard update
+    updateMeteors();
+
+    // particles / floating text
+    for (const s of particles) { s.x += s.vx; s.y += s.vy; s.life -= 0.045; }
+    particles = particles.filter(s => s.life > 0);
+    for (const ft of floatingTexts) { ft.y += ft.vy; ft.life -= 0.018; }
+    floatingTexts = floatingTexts.filter(f => f.life > 0);
+
+    // explosion ring effects
+    for (const ex of explosionEffects) ex.age++;
+    explosionEffects = explosionEffects.filter(ex => ex.age < ex.maxAge);
+    // prune far-behind hazards for performance (object cleanup / pooling-lite)
+    if (frameCount % 30 === 0) {
+      for (const c of chunks) {
+        if (c.hazards && c.hazards.length) c.hazards = c.hazards.filter(hz => !hz.exploded || hz.x > camera.x - 300);
+      }
+    }
+
+    // powerup timers
+    if (powerups.speed > 0) powerups.speed--;
+    if (powerups.magnet > 0) powerups.magnet--;
+    if (powerups.doubleJump > 0) powerups.doubleJump--;
+    if (powerups.invincible > 0) powerups.invincible--;
+    if (player.invTimer > 0) player.invTimer--;
+    if (comboTimer > 0) { comboTimer--; if (comboTimer === 0) breakCombo(); }
+    if (screenShake > 0) screenShake *= 0.85;
+    if (hitFlash > 0) hitFlash--;
+
+    // player animation state
+    if (!player.onGround) player.animTimer += 1;
+    else if (player.vx !== 0) player.animTimer += 1;
+    else player.animTimer += 1;
+    if (player.landTimer > 0) player.landTimer--;
+
+    // squash & stretch "juice"
+    if (player.landTimer > 4) {
+      const t = (8 - player.landTimer) / 4;
+      player.squashX = 1 + 0.22 * t; player.squashY = 1 - 0.22 * t;
+    } else if (player.landTimer > 0) {
+      const t = player.landTimer / 4;
+      player.squashX = 1 + 0.22 * t; player.squashY = 1 - 0.22 * t;
+    } else if (!player.onGround && player.vy < -2) {
+      player.squashX = 0.92; player.squashY = 1.1;
+    } else if (!player.onGround && player.vy > 4) {
+      player.squashX = 1.05; player.squashY = 0.95;
+    } else {
+      player.squashX += (1 - player.squashX) * 0.25;
+      player.squashY += (1 - player.squashY) * 0.25;
+    }
+
+    maxDistance = Math.max(maxDistance, player.x);
+    score = Math.max(score, Math.floor(maxDistance / TILE) * 2 + coinsCollected * 10 + enemiesDefeated * 25);
+
+    // --- camera: smooth follow, player kept toward left-center ---
+    const targetCamX = player.x - W * 0.35;
+    camera.x += (targetCamX - camera.x) * 0.09;
+    if (camera.x < 0) camera.x = 0;
+
+    const vertOffset = (player.y - (GROUND_TOP_Y - player.height));
+    const targetCamY = Math.max(-70, Math.min(20, vertOffset * 0.3));
+    camera.y += (targetCamY - camera.y) * 0.06;
+
+    checkAchievements();
+    updateHud();
+  }
+
+  let lastBiomeIdxSeen = -1;
+
+  function updatePlatformMotion(p) {
+    if (p.moveType === 'h') {
+      const prevX = p.x;
+      p.x = p.baseX + Math.sin(frameCount * p.speed + p.phase) * p.amp;
+      p.dx = p.x - prevX;
+    } else if (p.moveType === 'v') {
+      p.y = p.baseY + Math.sin(frameCount * p.speed + p.phase) * p.amp * 0.6;
+    } else if (p.moveType === 'fall') {
+      if (p.fallState === 1) {
+        p.fallTimer--;
+        if (p.fallTimer <= 0) { p.fallState = 2; }
+      } else if (p.fallState === 2) {
+        p.vy += 0.8;
+        p.y += p.vy;
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------
+  // Boss (guardian) behaviour: patrol, fire slow orbs the player must
+  // jump over, take stomp damage, defeat unlocks a permanent ability.
+  // ---------------------------------------------------------------
+  function updateBoss(boss, chunk) {
+    if (!boss.introShown && player.x >= boss.minX - 260) {
+      boss.introShown = true;
+      showDialogue(boss.name, boss.loop > 0
+        ? "You again? Let's see if you've grown stronger."
+        : "You've come far. But this shard is mine to guard.");
+      queueNotify('⚔ ' + boss.name, 'A guardian blocks the way!');
+    }
+
+    // patrol / face the player
+    boss.dir = player.x < boss.x ? -1 : 1;
+    boss.x += boss.speed * boss.dir;
+    boss.x = Math.max(boss.minX, Math.min(boss.maxX, boss.x));
+
+    // periodic ground-level attack: a slow orb the player jumps over
+    boss.attackTimer--;
+    if (boss.attackTimer <= 0) {
+      boss.attackTimer = Math.max(45, 85 - boss.loop * 8);
+      boss.projectiles.push({ x: boss.x, y: GROUND_TOP_Y - 16, vx: (player.x < boss.x ? -1 : 1) * (2.4 + boss.loop * 0.3), life: 140 });
+      tone(240, 0.12, 'sawtooth', 0, 0.2);
+    }
+    for (const pr of boss.projectiles) {
+      pr.x += pr.vx;
+      pr.life--;
+      const circ = { x: pr.x, y: pr.y, radius: 12 };
+      if (rectCircleColliding(player, circ) && player.invTimer <= 0) {
+        takeDamage(1, pr.vx > 0 ? 1 : -1);
+        pr.life = 0;
+      }
+    }
+    boss.projectiles = boss.projectiles.filter(pr => pr.life > 0);
+
+    // player contact: stomp damages the boss, side contact damages the player
+    const circ = { x: boss.x, y: boss.y, radius: boss.radius };
+    if (rectCircleColliding(player, circ)) {
+      const stompY = player.y + player.height;
+      const isStomp = player.vy > 2 && stompY - player.vy <= boss.y - boss.radius * 0.3;
+      if (isStomp || powerups.invincible > 0) {
+        boss.hp--;
+        spawnSparkles(boss.x, boss.y, boss.color, 10);
+        playStompSound();
+        if (isStomp) player.vy = JUMP_STRENGTH * 0.7;
+        spawnFloatingText(boss.x, boss.y - 30, 'HIT!', '#fff');
+        if (boss.hp <= 0) defeatBoss(boss);
+      } else if (player.invTimer <= 0) {
+        takeDamage(1, player.x < boss.x ? -1 : 1);
+      }
+    }
+  }
+
+  function defeatBoss(boss) {
+    boss.alive = false;
+    boss.squish = 1;
+    guardiansDefeated++;
+    enemiesDefeated++;
+    spawnExplosion(boss.x, boss.y, 'medium');
+    addScore(500 + boss.loop * 200, boss.x, boss.y - 30, '#FFD700');
+    story.defeatedBosses[boss.biomeKey] = true;
+    let sub = 'The land grows calm again.';
+    if (boss.ability && !story.abilities[boss.ability]) {
+      story.abilities[boss.ability] = true;
+      sub = 'Unlocked: ' + boss.abilityLabel;
+    }
+    addXP(150 + boss.loop * 50, boss.x, boss.y - 50);
+    saveStory();
+    queueNotify('🏆 ' + boss.name + ' DEFEATED', sub);
+    showDialogue(boss.name, "...the shard is yours. Use it well.");
+    if (!companion) {
+      companion = createCompanion();
+      companion.cooldown = 400;
+      dialogQueue.push({ who: '✨ ' + COMPANION_NAME, line: "Hey — thought you could use some company out here." });
+    }
+  }
+
+  function triggerEvent(c) {
+    playEventSound();
+    if (c.event === 'coinrain') queueNotify('🪙 COIN RAIN!', 'Grab them all!');
+    else if (c.event === 'speedrun') { queueNotify('⚡ SPEED BOOST!', 'Full speed ahead!'); powerups.speed = Math.max(powerups.speed, 320); }
+    else if (c.event === 'sandstorm') { queueNotify('🌪️ SANDSTORM!', 'Watch your footing!'); c.sandstormUntilX = c.endX; }
+    else if (c.event === 'meteor') { queueNotify('☄️ METEOR SHOWER!', 'Incoming!'); c.meteorUntilX = c.endX; c.meteorTimer = 0; }
+  }
+
+  function updateMeteors() {
+    // spawn while player is inside an active meteor-shower chunk
+    for (const c of chunks) {
+      if (c.event === 'meteor' && c.eventTriggered && player.x >= c.startX && player.x <= c.meteorUntilX) {
+        c.meteorTimer = (c.meteorTimer || 0) - 1;
+        if (c.meteorTimer <= 0) {
+          c.meteorTimer = ri2(35, 60);
+          meteors.push({
+            targetX: player.x + ri2(-200, 260), y: -40, vy: 0,
+            warn: 45, exploded: false
+          });
+        }
+      }
+    }
+    for (const m of meteors) {
+      if (m.warn > 0) { m.warn--; continue; }
+      m.vy += 0.5;
+      m.y += m.vy;
+      if (m.y > GROUND_TOP_Y - 10 && !m.exploded) {
+        m.exploded = true;
+        spawnSparkles(m.targetX, GROUND_TOP_Y, '#FF7043', 10);
+        screenShake = Math.max(screenShake, 8);
+        const rect = { x: m.targetX - 26, y: GROUND_TOP_Y - 40, width: 52, height: 40 };
+        if (rectsOverlap(player, rect)) takeDamage(1, player.x < m.targetX ? -1 : 1);
+      }
+    }
+    meteors = meteors.filter(m => !m.exploded || m.y < GROUND_TOP_Y + 40);
+  }
+
+  function triggerGameOver() {
+    gameOver = true;
+    journalOpen = false;
+    journalOverlay.classList.remove('show');
+    paused = false;
+    pauseOverlay.classList.remove('show');
+    pauseBtn.classList.remove('show');
+    playDeathSound();
+    bestDistance = Math.max(bestDistance, Math.floor(maxDistance / TILE));
+    bestScore = Math.max(bestScore, score);
+    saveProgress();
+    checkAchievements();
+    statsText.textContent = 'Distance: ' + Math.floor(maxDistance / TILE) + 'm   |   Score: ' + score + '   |   Coins: ' + coinsCollected;
+    statsText2.textContent = 'Enemies defeated: ' + enemiesDefeated + '   |   Best combo: x' + bestCombo;
+    bestText.textContent = 'Best distance: ' + bestDistance + 'm   |   Best score: ' + bestScore;
+    continueBtn.style.display = checkpoint ? 'inline-block' : 'none';
+    overlay.style.display = 'flex';
+  }
+
+  function updateHud() {
+    let hearts = '';
+    for (let i = 0; i < MAX_HEALTH; i++) hearts += i < health ? '❤️' : '🖤';
+    heartsRow.textContent = hearts;
+    coinText.textContent = String(coinsCollected);
+    scoreText.textContent = String(score);
+    distanceText.textContent = dungeonMode ? 'Dungeon' : ('Distance: ' + Math.floor(maxDistance / TILE) + 'm');
+    if (dungeonMode) {
+      const room = chunkAtWorldX(player.x);
+      biomeTag.textContent = DUNGEON_BIOME.name + (room && room.roomLabel ? ' — ' + room.roomLabel : '');
+    } else {
+      const b = biomeAt(Math.floor(player.x / CHUNK_WIDTH));
+      biomeTag.textContent = b.name;
+    }
+    let chips = '';
+    if (powerups.shield) chips += '<span class="powerChip">🛡 Shield</span>';
+    if (powerups.speed > 0) chips += '<span class="powerChip">⚡ ' + (powerups.speed / 60).toFixed(1) + 's</span>';
+    if (powerups.magnet > 0) chips += '<span class="powerChip">🧲 ' + (powerups.magnet / 60).toFixed(1) + 's</span>';
+    if (powerups.doubleJump > 0) chips += '<span class="powerChip">🪽 ' + (powerups.doubleJump / 60).toFixed(1) + 's</span>';
+    if (powerups.invincible > 0) chips += '<span class="powerChip">⭐ ' + (powerups.invincible / 60).toFixed(1) + 's</span>';
+    powerupRow.innerHTML = chips;
+    if (combo < 3) comboTextEl.classList.remove('show');
+
+    let abilityChips = '';
+    if (story.abilities.doubleJump) abilityChips += '<span class="abilityChip">🪽 Double Jump</span>';
+    if (story.abilities.dash) abilityChips += '<span class="abilityChip">💨 Dash (Shift)</span>';
+    abilityRow.innerHTML = abilityChips;
+
+    const info = levelInfoForXp(story.xp || 0);
+    xpLevelText.textContent = 'Lv.' + info.level;
+    xpBarFill.style.width = Math.min(100, (info.into / info.need) * 100) + '%';
+  }
+
+  // ---------------------------------------------------------------
+  // Journal & World Map overlay (M) — reuses CHAPTERS/GUARDIANS, no
+  // separate quest data model needed.
+  // ---------------------------------------------------------------
+  function toggleJournal() {
+    journalOpen = !journalOpen;
+    if (journalOpen) { renderJournal(); journalOverlay.classList.add('show'); }
+    else journalOverlay.classList.remove('show');
+  }
+  function renderJournal() {
+    const curIdx = running ? biomeIndexAt(Math.floor(player.x / CHUNK_WIDTH)) : 0;
+    const loop = running ? Math.floor(player.x / CHUNK_WIDTH / (CHUNKS_PER_BIOME * BIOMES.length)) : 0;
+    let mapHtml = '<div class="jMap">';
+    BIOMES.forEach((b, i) => {
+      const defeated = !!story.defeatedBosses[b.key];
+      const visited = !!story.visitedBiomes[b.key];
+      let status = 'locked', label = 'Unexplored';
+      if (visited || i <= curIdx) { status = 'current'; label = 'In progress'; }
+      if (defeated) { status = 'completed'; label = 'Guardian calmed'; }
+      if (i === curIdx && running) status = defeated ? 'completed' : 'current';
+      const g = GUARDIANS[b.key];
+      mapHtml += '<div class="jNode ' + status + '"><div class="jNodeName">' + b.name + '</div>' +
+        '<div class="jNodeStatus">' + label + (g && g.name ? '<br>👹 ' + g.name : '') + '</div></div>';
+      if (i < BIOMES.length - 1) mapHtml += '<span class="jArrow">→</span>';
+    });
+    mapHtml += '<span class="jArrow">→</span><div class="jNode ' + (loop > 0 ? 'completed' : 'locked') + '"><div class="jNodeName">🌀 Unknown World</div><div class="jNodeStatus">' + (loop > 0 ? 'Reached' : 'Locked') + '</div></div></div>';
+
+    const disc = story.discoveries || { lore: 0, landmarks: 0, shrines: 0 };
+    const info = levelInfoForXp(story.xp || 0);
+    const abilitiesHtml = (story.abilities.doubleJump ? '🪽 Double Jump &nbsp; ' : '') +
+      (story.abilities.dash ? '💨 Dash' : '') || 'None yet — defeat a guardian';
+
+    journalContent.innerHTML =
+      '<div class="jSection"><div class="jSectionTitle">WORLD MAP</div>' + mapHtml + '</div>' +
+      '<div class="jSection"><div class="jSectionTitle">ADVENTURE PROGRESS</div><div class="jStatGrid">' +
+      '<div class="jStat"><b>Lv.' + info.level + '</b>' + info.into + ' / ' + info.need + ' XP</div>' +
+      '<div class="jStat"><b>' + disc.lore + '</b>Tablets found</div>' +
+      '<div class="jStat"><b>' + disc.landmarks + '</b>Landmarks found</div>' +
+      '<div class="jStat"><b>' + disc.shrines + '</b>Wayshrine choices made</div>' +
+      '<div class="jStat"><b>' + (disc.dungeons || 0) + '</b>Dungeons cleared</div>' +
+      '<div class="jStat"><b>' + Object.keys(story.defeatedBosses).length + ' / ' + BIOMES.length + '</b>Guardians calmed</div>' +
+      '</div></div>' +
+      '<div class="jSection"><div class="jSectionTitle">ABILITIES</div><div style="font-size:14px;">' + abilitiesHtml + '</div></div>' +
+      '<div class="jClose">Press M or Esc to close and keep exploring</div>';
+  }
+
+  function resolveShrineChoice(shrine, choice) {
+    shrine.used = true;
+    pendingChoice = null;
+    story.discoveries.shrines = (story.discoveries.shrines || 0) + 1;
+    if (choice === 'safe') {
+      const c = ri2(8, 16);
+      coinsCollected += c; totalCoinsAllTime += c;
+      health = Math.min(MAX_HEALTH, health + 1);
+      addScore(c * 3, shrine.x, shrine.y - 10, '#4FC3F7');
+      addXP(20, shrine.x, shrine.y - 30);
+      queueNotify('Safe Path Chosen', '+' + c + ' coins, healed a little');
+    } else {
+      const c = ri2(25, 60);
+      coinsCollected += c; totalCoinsAllTime += c;
+      addScore(c * 6, shrine.x, shrine.y - 10, '#AB47BC');
+      addXP(45, shrine.x, shrine.y - 30);
+      if (Math.random() < 0.5) {
+        queueNotify('Secret Path Chosen!', '+' + c + ' coins — a real find!');
+      } else {
+        // risk: an extra enemy wakes nearby
+        queueNotify('Secret Path Chosen', '+' + c + ' coins, but something stirred...');
+        const ch = chunkAtWorldX(shrine.x);
+        if (ch) {
+          ch.enemies.push({
+            x: shrine.x + (Math.random() < 0.5 ? -120 : 120), y: GROUND_TOP_Y - 20, radius: 16,
+            minX: ch.startX, maxX: ch.endX - 32, speed: 1.6 + (ch.index / 200), dir: 1,
+            alive: true, squish: 0, hp: 1
+          });
+        }
+      }
+    }
+    playChestSound();
+    saveStory();
+    dialogQueue = []; currentDialog = null; dialogBanner.classList.remove('show');
+  }
+
+  // ---------------------------------------------------------------
+  // Rendering
+  // ---------------------------------------------------------------
+  function drawSky(blend) {
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, lerpColor(blend.a.sky[0], blend.b.sky[0], blend.t));
+    grad.addColorStop(1, lerpColor(blend.a.sky[1], blend.b.sky[1], blend.t));
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  function drawStar(sx, sy, tw) {
+    const a = 0.5 + 0.5 * Math.sin(tw + frameCount * 0.05);
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.fillStyle = '#FFF';
+    ctx.beginPath();
+    ctx.arc(sx, sy, 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawCloud(sx, sy, scale) {
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, 26 * scale, 14 * scale, 0, 0, Math.PI * 2);
+    ctx.ellipse(sx + 22 * scale, sy - 6 * scale, 18 * scale, 12 * scale, 0, 0, Math.PI * 2);
+    ctx.ellipse(sx - 22 * scale, sy - 4 * scale, 16 * scale, 11 * scale, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawHill(sx, sy, radius, tone) {
+    ctx.fillStyle = tone ? '#66BB6A' : '#81C784';
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, radius, radius * 0.6, 0, Math.PI, 0, false);
+    ctx.fill();
+  }
+
+  function drawTree(sx, groundSy, scale, biome) {
+    if (biome.key === 'desert') { drawCactus(sx, groundSy, scale); return; }
+    if (biome.key === 'ice') { drawFrozenTree(sx, groundSy, scale); return; }
+    if (biome.key === 'volcano') { drawVolcanicRock(sx, groundSy, scale); return; }
+    if (biome.key === 'sky') { drawCrystal(sx, groundSy, scale); return; }
+    ctx.fillStyle = '#6D4C41';
+    ctx.fillRect(sx - 4 * scale, groundSy - 40 * scale, 8 * scale, 40 * scale);
+    ctx.fillStyle = '#388E3C';
+    ctx.beginPath();
+    ctx.arc(sx, groundSy - 55 * scale, 26 * scale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#43A047';
+    ctx.beginPath();
+    ctx.arc(sx - 14 * scale, groundSy - 42 * scale, 18 * scale, 0, Math.PI * 2);
+    ctx.arc(sx + 14 * scale, groundSy - 42 * scale, 18 * scale, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  function drawCactus(sx, groundSy, scale) {
+    ctx.fillStyle = '#2E7D32';
+    ctx.fillRect(sx - 5 * scale, groundSy - 46 * scale, 10 * scale, 46 * scale);
+    ctx.fillRect(sx - 16 * scale, groundSy - 30 * scale, 10 * scale, 18 * scale);
+    ctx.fillRect(sx + 6 * scale, groundSy - 36 * scale, 10 * scale, 18 * scale);
+  }
+  function drawFrozenTree(sx, groundSy, scale) {
+    ctx.fillStyle = '#78909C';
+    ctx.fillRect(sx - 3 * scale, groundSy - 40 * scale, 6 * scale, 40 * scale);
+    ctx.fillStyle = '#ECEFF1';
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.moveTo(sx, groundSy - (20 + i * 15) * scale);
+      ctx.lineTo(sx - 18 * scale, groundSy - (5 + i * 15) * scale);
+      ctx.lineTo(sx + 18 * scale, groundSy - (5 + i * 15) * scale);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  function drawVolcanicRock(sx, groundSy, scale) {
+    ctx.fillStyle = '#212121';
+    ctx.beginPath();
+    ctx.moveTo(sx - 16 * scale, groundSy);
+    ctx.lineTo(sx - 8 * scale, groundSy - 34 * scale);
+    ctx.lineTo(sx + 6 * scale, groundSy - 20 * scale);
+    ctx.lineTo(sx + 16 * scale, groundSy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#FF5722';
+    ctx.beginPath();
+    ctx.arc(sx - 6 * scale, groundSy - 30 * scale, 2.4 * scale, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  function drawCrystal(sx, groundSy, scale) {
+    ctx.save();
+    ctx.globalAlpha = 0.85;
+    ctx.fillStyle = '#B39DDB';
+    ctx.beginPath();
+    ctx.moveTo(sx, groundSy - 46 * scale);
+    ctx.lineTo(sx + 14 * scale, groundSy - 10 * scale);
+    ctx.lineTo(sx, groundSy);
+    ctx.lineTo(sx - 14 * scale, groundSy - 10 * scale);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawBush(sx, groundSy, biome) {
+    if (biome.key === 'desert' || biome.key === 'volcano' || biome.key === 'sky') {
+      ctx.fillStyle = biome.accent;
+      ctx.beginPath();
+      ctx.arc(sx, groundSy - 6, 8, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+    ctx.fillStyle = biome.key === 'ice' ? '#CFD8DC' : '#388E3C';
+    ctx.beginPath();
+    ctx.arc(sx - 10, groundSy - 8, 10, 0, Math.PI * 2);
+    ctx.arc(sx + 6, groundSy - 12, 13, 0, Math.PI * 2);
+    ctx.arc(sx + 20, groundSy - 8, 10, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawGroundTile(sx, sy, biome, isGapEdge) {
+    ctx.fillStyle = biome.ground;
+    ctx.fillRect(sx, sy, TILE, 10);
+    ctx.fillStyle = biome.groundEdge;
+    ctx.fillRect(sx, sy + 10, TILE, 6);
+    const dirtY = sy + 16;
+    const dirtH = H - dirtY + 40;
+    ctx.fillStyle = biome.dirt;
+    ctx.fillRect(sx, dirtY, TILE, dirtH);
+    ctx.strokeStyle = 'rgba(0,0,0,0.15)';
+    ctx.lineWidth = 1;
+    for (let row = 0; row * 14 < dirtH; row++) {
+      const offset = row % 2 === 0 ? 0 : TILE / 2;
+      ctx.beginPath();
+      ctx.moveTo(sx + offset, dirtY + row * 14);
+      ctx.lineTo(sx + TILE, dirtY + row * 14);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(sx, dirtY);
+    ctx.lineTo(sx, dirtY + dirtH);
+    ctx.stroke();
+  }
+
+  function drawGapHazard(sx, sy, biome) {
+    // biome-flavored hazard glow at the bottom of a gap
+    if (biome.key === 'volcano') {
+      ctx.fillStyle = '#FF5722';
+      ctx.fillRect(sx, sy + 20, TILE, H - sy);
+      ctx.fillStyle = 'rgba(255,152,0,' + (0.5 + 0.3 * Math.sin(frameCount * 0.1 + sx)) + ')';
+      ctx.fillRect(sx, sy + 16, TILE, 8);
+    } else if (biome.key === 'desert') {
+      ctx.fillStyle = '#D2B48C';
+      ctx.fillRect(sx, sy + 22, TILE, H - sy);
+    } else if (biome.key === 'ice') {
+      ctx.fillStyle = 'rgba(129,212,250,0.5)';
+      ctx.fillRect(sx, sy + 20, TILE, H - sy);
+    } else if (biome.key === 'sky') {
+      ctx.fillStyle = 'rgba(26,35,126,0.4)';
+      ctx.fillRect(sx, sy, TILE, H - sy);
+    }
+  }
+
+  function drawPlatform(p) {
+    const sx = p.x - camera.x, sy = p.y - camera.y;
+    if (p.fallState === 1) {
+      // shake warning
+      const jitter = Math.sin(frameCount * 1.4) * 2;
+      ctx.save(); ctx.translate(jitter, 0);
+    }
+    ctx.fillStyle = p.slippery ? '#E1F5FE' : '#A1887F';
+    ctx.fillRect(sx, sy, p.width, p.height);
+    ctx.fillStyle = p.slippery ? '#B3E5FC' : '#8D6E63';
+    ctx.fillRect(sx, sy + p.height - 4, p.width, 4);
+    ctx.strokeStyle = 'rgba(0,0,0,0.2)';
+    for (let i = 0; i < p.width; i += TILE) {
+      ctx.beginPath(); ctx.moveTo(sx + i, sy); ctx.lineTo(sx + i, sy + p.height); ctx.stroke();
+    }
+    if (p.moveType === 'bounce') {
+      ctx.fillStyle = '#7CFC00';
+      ctx.fillRect(sx + 4, sy - 4, p.width - 8, 5);
+    }
+    if (p.fallState === 1) ctx.restore();
+  }
+
+  function drawPipe(p) {
+    const sx = p.x - camera.x, sy = p.y - camera.y;
+    if (p.isGate) {
+      ctx.save();
+      ctx.fillStyle = '#5E35B1';
+      ctx.fillRect(sx, sy, p.width, p.height);
+      ctx.strokeStyle = '#E1BEE7';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(sx, sy, p.width, p.height);
+      for (let i = 0; i < 3; i++) {
+        ctx.fillStyle = 'rgba(225,190,231,0.6)';
+        ctx.fillRect(sx + 2, sy + 8 + i * (p.height / 3), p.width - 4, 4);
+      }
+      ctx.restore();
+      return;
+    }
+    ctx.fillStyle = '#78909C';
+    ctx.fillRect(sx, sy, p.width, p.height);
+    ctx.fillStyle = '#607D8B';
+    ctx.fillRect(sx - 4, sy, p.width + 8, 14);
+    ctx.strokeStyle = '#455A64';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(sx, sy, p.width, p.height);
+    for (let i = 1; i < 3; i++) {
+      ctx.beginPath();
+      ctx.moveTo(sx, sy + (p.height / 3) * i);
+      ctx.lineTo(sx + p.width, sy + (p.height / 3) * i);
+      ctx.strokeStyle = 'rgba(0,0,0,0.15)';
+      ctx.stroke();
+    }
+  }
+
+  function drawCoin(coin) {
+    const sx = coin.x - camera.x, sy = coin.y - camera.y;
+    const squash = Math.cos(coin.angle);
+    const rx = Math.max(Math.abs(squash) * 10, 1.5);
+    const front = squash >= 0;
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, 10, 0, 0, Math.PI * 2);
+    ctx.fillStyle = front ? '#FFD700' : '#E6B800';
+    ctx.fill();
+    ctx.strokeStyle = '#B8860B'; ctx.lineWidth = 2; ctx.stroke();
+    if (rx > 3) {
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx * 0.35, 7, 0, 0, Math.PI * 2);
+      ctx.fillStyle = front ? '#FFF3B0' : '#C99A00';
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawPowerup(pu) {
+    const info = POWERUP_TYPES.find(t => t.key === pu.type) || POWERUP_TYPES[0];
+    const sx = pu.x - camera.x, sy = pu.y - camera.y + Math.sin(pu.bob) * 5;
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.rotate(pu.bob * 0.3);
+    ctx.fillStyle = info.color;
+    ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let i = 0; i < 5; i++) {
+      const ang = -Math.PI / 2 + (i * 2 * Math.PI) / 5;
+      const ang2 = ang + Math.PI / 5;
+      ctx.lineTo(Math.cos(ang) * 13, Math.sin(ang) * 13);
+      ctx.lineTo(Math.cos(ang2) * 5.5, Math.sin(ang2) * 5.5);
+    }
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.restore();
+    ctx.save();
+    ctx.font = '11px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fff';
+    ctx.fillText(info.label, sx, sy + 4);
+    ctx.restore();
+  }
+
+  function drawChest(chest) {
+    const sx = chest.x - camera.x, sy = chest.y - camera.y;
+    ctx.save();
+    ctx.translate(sx, sy);
+    if (chest.opened) {
+      ctx.fillStyle = '#8D6E63';
+      ctx.fillRect(-14, 0, 28, 14);
+      ctx.fillStyle = '#FFD54F';
+      ctx.fillRect(-12, -10, 24, 10);
+      ctx.strokeStyle = '#5D4037'; ctx.strokeRect(-14, 0, 28, 14);
+    } else {
+      ctx.fillStyle = '#6D4C41';
+      ctx.fillRect(-14, -4, 28, 18);
+      ctx.fillStyle = '#8D6E63';
+      ctx.beginPath();
+      ctx.ellipse(0, -4, 14, 8, 0, Math.PI, 0);
+      ctx.fill();
+      ctx.fillStyle = '#FFD700';
+      ctx.fillRect(-3, -4, 6, 6);
+      ctx.strokeStyle = '#3E2723'; ctx.lineWidth = 1.5;
+      ctx.strokeRect(-14, -4, 28, 18);
+    }
+    ctx.restore();
+  }
+
+  function drawCheckpoint(cp) {
+    const sx = cp.x - camera.x, sy = cp.y - camera.y;
+    ctx.fillStyle = '#795548';
+    ctx.fillRect(sx - 2, sy, 4, cp.height);
+    ctx.fillStyle = cp.activated ? '#66BB6A' : '#EF5350';
+    ctx.beginPath();
+    ctx.moveTo(sx + 2, sy);
+    ctx.lineTo(sx + 26, sy + 8);
+    ctx.lineTo(sx + 2, sy + 16);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function drawLoreTablet(item) {
+    const sx = item.x - camera.x, sy = item.y - camera.y + Math.sin(item.bob) * 3;
+    ctx.save();
+    ctx.fillStyle = '#8D6E63';
+    ctx.fillRect(sx, sy, item.width, item.height);
+    ctx.fillStyle = '#D7CCC8';
+    ctx.fillRect(sx + 3, sy + 3, item.width - 6, item.height - 8);
+    ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.moveTo(sx + 5, sy + 8 + i * 6);
+      ctx.lineTo(sx + item.width - 5, sy + 8 + i * 6);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 0.6 + 0.3 * Math.sin(item.bob * 2);
+    ctx.fillStyle = '#CE93D8';
+    ctx.beginPath();
+    ctx.arc(sx + item.width / 2, sy - 6, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawLandmark(lm) {
+    const sx = lm.x - camera.x, sy = lm.y - camera.y;
+    ctx.save();
+    ctx.globalAlpha = lm.discovered ? 0.95 : 0.75;
+    ctx.font = '38px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(lm.icon, sx, sy);
+    if (!lm.discovered) {
+      ctx.font = 'bold 10px monospace';
+      ctx.fillStyle = 'rgba(255,255,255,0.6)';
+      ctx.fillText('?', sx, sy - 42);
+    }
+    ctx.restore();
+  }
+
+  function drawShrine(sh) {
+    const sx = sh.x - camera.x, sy = sh.y - camera.y + Math.sin(sh.bob) * 2;
+    ctx.save();
+    ctx.fillStyle = '#4A148C';
+    ctx.fillRect(sx - 3, sy, 6, sh.height);
+    ctx.globalAlpha = 0.85 + 0.15 * Math.sin(sh.bob * 3);
+    ctx.fillStyle = '#BA68C8';
+    ctx.beginPath();
+    ctx.arc(sx, sy - 6, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#E1BEE7';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawDungeonDoor(dd) {
+    const sx = dd.x - camera.x, sy = dd.y - camera.y;
+    ctx.save();
+    ctx.fillStyle = '#2b1c3a';
+    ctx.fillRect(sx, sy, dd.width, dd.height);
+    ctx.strokeStyle = '#BA68C8';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(sx + 2, sy + 2, dd.width - 4, dd.height - 4);
+    ctx.globalAlpha = 0.5 + 0.4 * Math.sin(dd.glow);
+    ctx.fillStyle = '#E1BEE7';
+    ctx.beginPath();
+    ctx.arc(sx + dd.width / 2, sy + dd.height / 2, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    ctx.save();
+    ctx.font = '20px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('🏛️', sx + dd.width / 2, sy - 6);
+    ctx.restore();
+  }
+
+  function drawSwitch(sw) {
+    const sx = sw.x - camera.x, sy = sw.y - camera.y;
+    ctx.save();
+    ctx.fillStyle = '#3a2d49';
+    ctx.fillRect(sx - 2, sy + sw.height - 4, sw.width + 4, 6);
+    ctx.fillStyle = sw.activated ? '#66BB6A' : '#EF5350';
+    ctx.beginPath();
+    ctx.arc(sx + sw.width / 2, sy + sw.height / 2, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawDungeonExit(ex) {
+    const sx = ex.x - camera.x, sy = ex.y - camera.y;
+    ctx.save();
+    ctx.globalAlpha = 0.75 + 0.2 * Math.sin(ex.glow);
+    const grad = ctx.createRadialGradient(sx + ex.width / 2, sy + ex.height / 2, 4, sx + ex.width / 2, sy + ex.height / 2, ex.width / 2 + 6);
+    grad.addColorStop(0, '#FFF9C4');
+    grad.addColorStop(1, 'rgba(255,249,196,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(sx - 10, sy - 10, ex.width + 20, ex.height + 20);
+    ctx.strokeStyle = '#FFD54F';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(sx, sy, ex.width, ex.height);
+    ctx.restore();
+    ctx.save();
+    ctx.font = 'bold 12px monospace';
+    ctx.fillStyle = '#fff';
+    ctx.textAlign = 'center';
+    ctx.fillText('EXIT', sx + ex.width / 2, sy - 8);
+    ctx.restore();
+  }
+
+  function drawCompanion(comp) {
+    const sx = comp.x - camera.x, sy = comp.y - camera.y;
+    ctx.save();
+    ctx.globalAlpha = 0.9;
+    const grad = ctx.createRadialGradient(sx, sy, 1, sx, sy, 16);
+    grad.addColorStop(0, '#FFF9C4');
+    grad.addColorStop(1, 'rgba(255,249,196,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(sx - 16, sy - 16, 32, 32);
+    ctx.fillStyle = '#CE93D8';
+    ctx.beginPath();
+    ctx.arc(sx, sy, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#4A148C';
+    ctx.beginPath();
+    ctx.arc(sx - 2.5, sy - 1, 1.4, 0, Math.PI * 2);
+    ctx.arc(sx + 2.5, sy - 1, 1.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawEnemy(en, biome) {
+    const sx = en.x - camera.x, sy = en.y - camera.y;
+    const squish = en.squish > 0 ? 1 - en.squish : 1;
+    if (en.squish > 0) { en.squish -= 0.08; }
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.scale(1, Math.max(squish, 0.2));
+    ctx.fillStyle = biome.enemy;
+    ctx.beginPath();
+    ctx.arc(0, 0, en.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#4E342E';
+    ctx.beginPath();
+    ctx.arc(-en.radius * 0.35, -en.radius * 0.25, 2.5, 0, Math.PI * 2);
+    ctx.arc(en.radius * 0.35, -en.radius * 0.25, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawBoss(boss) {
+    if (!boss.alive && boss.squish <= 0) return;
+    const sx = boss.x - camera.x, sy = boss.y - camera.y;
+    const squish = boss.squish > 0 ? 1 - boss.squish : 1;
+    if (boss.squish > 0) boss.squish -= 0.05;
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.scale(1, Math.max(squish, 0.2));
+    ctx.fillStyle = boss.color;
+    ctx.beginPath();
+    ctx.arc(0, 0, boss.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    // crown spikes so it silhouettes as "important" at a glance
+    ctx.fillStyle = '#FFD700';
+    for (let i = -1; i <= 1; i++) {
+      ctx.beginPath();
+      ctx.moveTo(i * 14 - 6, -boss.radius);
+      ctx.lineTo(i * 14, -boss.radius - 14);
+      ctx.lineTo(i * 14 + 6, -boss.radius);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#FFF';
+    ctx.beginPath();
+    ctx.arc(-boss.radius * 0.32, -boss.radius * 0.2, 4, 0, Math.PI * 2);
+    ctx.arc(boss.radius * 0.32, -boss.radius * 0.2, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#2B2B2B';
+    ctx.beginPath();
+    ctx.arc(-boss.radius * 0.32, -boss.radius * 0.2, 2, 0, Math.PI * 2);
+    ctx.arc(boss.radius * 0.32, -boss.radius * 0.2, 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    for (const pr of boss.projectiles) {
+      const px = pr.x - camera.x, py = pr.y - camera.y;
+      ctx.save();
+      ctx.fillStyle = boss.color;
+      ctx.globalAlpha = 0.9;
+      ctx.beginPath();
+      ctx.arc(px, py, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.5)';
+      ctx.beginPath();
+      ctx.arc(px - 3, py - 3, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function drawNpc(npc) {
+    const sx = npc.x - camera.x, sy = npc.y - camera.y + Math.sin(npc.bob) * 2;
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.fillStyle = '#455A64';
+    ctx.fillRect(-11, -40, 22, 40);
+    ctx.fillStyle = '#FFCC94';
+    ctx.beginPath();
+    ctx.arc(0, -44, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.font = '16px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(npc.personality.icon, 0, -58);
+    if (!npc.talked) {
+      ctx.fillStyle = '#FFEB3B';
+      ctx.font = 'bold 14px monospace';
+      ctx.fillText('!', 0, -66);
+    }
+    ctx.restore();
+  }
+
+  function drawMine(hz) {
+    const sx = hz.x - camera.x, sy = hz.y - camera.y;
+    const armed = hz.state === 'armed';
+    const pulse = armed ? (Math.floor(frameCount / 3) % 2 === 0) : (Math.sin(hz.blink) > 0.6);
+    ctx.save();
+    ctx.translate(sx, sy);
+    // low metallic disc body — readable "fictional hazard" shape, not realistic
+    ctx.fillStyle = '#4A4A52';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 12, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#2E2E34';
+    ctx.beginPath();
+    ctx.ellipse(0, 1, 12, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#5A5A64';
+    ctx.beginPath();
+    ctx.ellipse(0, -1, 9, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // blinking warning light — the readable "clue" so it's never truly invisible
+    ctx.fillStyle = pulse ? '#FF5252' : '#7A2020';
+    ctx.beginPath();
+    ctx.arc(0, -3, pulse ? 3 : 2, 0, Math.PI * 2);
+    ctx.fill();
+    if (armed) {
+      ctx.strokeStyle = 'rgba(255,82,82,0.5)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 24 * (1 - hz.armTimer / 24) + 10, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawBomb(hz) {
+    const sx = hz.x - camera.x, sy = hz.y - camera.y;
+    const armed = hz.state === 'armed';
+    const flashOn = armed && Math.floor(frameCount / Math.max(2, hz.armTimer / 5)) % 2 === 0;
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.fillStyle = flashOn ? '#FF8A65' : (hz.variant === 'fast' ? '#EF5350' : '#37474F');
+    ctx.beginPath();
+    ctx.arc(0, 0, hz.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.25)';
+    ctx.beginPath();
+    ctx.arc(-hz.radius * 0.3, -hz.radius * 0.3, hz.radius * 0.35, 0, Math.PI * 2);
+    ctx.fill();
+    // fuse
+    ctx.strokeStyle = '#8D6E63';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, -hz.radius);
+    ctx.lineTo(3, -hz.radius - 6);
+    ctx.stroke();
+    ctx.fillStyle = armed ? '#FFEB3B' : '#FF7043';
+    ctx.beginPath();
+    ctx.arc(3, -hz.radius - 7, armed ? 3 : 2, 0, Math.PI * 2);
+    ctx.fill();
+    // simple worried/alert face so it reads as a character, not a prop
+    ctx.fillStyle = '#212121';
+    ctx.beginPath();
+    ctx.arc(-hz.radius * 0.3, -1, 1.6, 0, Math.PI * 2);
+    ctx.arc(hz.radius * 0.3, -1, 1.6, 0, Math.PI * 2);
+    ctx.fill();
+    if (armed) {
+      ctx.strokeStyle = 'rgba(255,138,101,0.5)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 40 * (1 - hz.armTimer / 30) + hz.radius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawExplosionEffects() {
+    for (const ex of explosionEffects) {
+      const t = ex.age / ex.maxAge;
+      const sx = ex.x - camera.x, sy = ex.y - camera.y;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, 1 - t);
+      ctx.fillStyle = '#FFF176';
+      ctx.beginPath();
+      ctx.arc(sx, sy, ex.radius * 0.5 * (1 - t) + 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#FF7043';
+      ctx.lineWidth = 4 * (1 - t) + 1;
+      ctx.beginPath();
+      ctx.arc(sx, sy, ex.radius * t, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function drawMeteors() {
+    for (const m of meteors) {
+      const sx = m.targetX - camera.x;
+      if (m.warn > 0) {
+        ctx.save();
+        ctx.globalAlpha = 0.4 + 0.3 * Math.sin(frameCount * 0.4);
+        ctx.strokeStyle = '#FF5722';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(sx, GROUND_TOP_Y - camera.y, 20, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      } else if (!m.exploded) {
+        ctx.save();
+        ctx.fillStyle = '#FF7043';
+        ctx.beginPath();
+        ctx.arc(sx, m.y - camera.y, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,112,67,0.4)';
+        ctx.beginPath();
+        ctx.arc(sx, m.y - camera.y - 14, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+  }
+
+  function currentFrame() {
+    if (player.invTimer > 40) return FRAMES.damage[0];
+    if (player.landTimer > 5) return FRAMES.land[0];
+    if (!player.onGround) return player.vy < 0 ? FRAMES.jump[0] : FRAMES.fall[0];
+    if (player.vx !== 0) {
+      const seq = FRAMES.run;
+      return seq[Math.floor(player.animTimer / 6) % seq.length];
+    }
+    const seq = FRAMES.idle;
+    return seq[Math.floor(player.animTimer / 10) % seq.length];
+  }
+
+  function draw() {
+    ctx.save();
+    if (screenShake > 0.3) {
+      ctx.translate((Math.random() - 0.5) * screenShake, (Math.random() - 0.5) * screenShake);
+    }
+
+    const blend = biomeBlendAtWorldX(camera.x + W * 0.4);
+    drawSky(blend);
+    const curBiome = blend.a;
+
+    // parallax background layers
+    for (const c of chunks) {
+      for (const st of c.stars) drawStar(st.x - camera.x * 0.15, st.y - camera.y * 0.1, st.tw);
+    }
+    for (const c of chunks) {
+      for (const cl of c.clouds) drawCloud(cl.x - camera.x * 0.2, cl.y - camera.y * 0.1, cl.scale);
+    }
+    for (const c of chunks) {
+      for (const h of c.hills) drawHill(h.x - camera.x * 0.4, GROUND_TOP_Y - camera.y * 0.4 + 30, h.radius, h.tone);
+    }
+    for (const c of chunks) {
+      for (const tr of c.trees) drawTree(tr.x - camera.x * 0.65, GROUND_TOP_Y - camera.y * 0.65, tr.scale, c.biome);
+    }
+
+    // ground tiles + hazards + pipes + platforms + clutter (world-locked, full parallax)
+    for (const c of chunks) {
+      if (c.endX < camera.x - 100 || c.startX > camera.x + W + 100) continue;
+      for (let i = 0; i < CHUNK_TILES; i++) {
+        const wx = c.startX + i * TILE;
+        if (!c.ground[i]) { drawGapHazard(wx - camera.x, GROUND_TOP_Y - camera.y, c.biome); continue; }
+        drawGroundTile(wx - camera.x, GROUND_TOP_Y - camera.y, c.biome);
+      }
+      for (const b of c.bushes) drawBush(b.x - camera.x, GROUND_TOP_Y - camera.y, c.biome);
+      for (const p of c.pipes) drawPipe(p);
+      for (const p of c.platforms) drawPlatform(p);
+      for (const chest of c.chests) drawChest(chest);
+      if (c.checkpoint) drawCheckpoint(c.checkpoint);
+      for (const item of (c.lore || [])) if (!item.collected) drawLoreTablet(item);
+      for (const lm of (c.landmarks || [])) drawLandmark(lm);
+      for (const sh of (c.shrines || [])) if (!sh.used) drawShrine(sh);
+      for (const dd of (c.dungeonDoors || [])) if (!dd.used) drawDungeonDoor(dd);
+      for (const sw of (c.switches || [])) drawSwitch(sw);
+      if (c.dungeonExit && !c.dungeonExit.used) drawDungeonExit(c.dungeonExit);
+    }
+
+    // coins, powerups, enemies
+    for (const c of chunks) {
+      if (c.endX < camera.x - 100 || c.startX > camera.x + W + 100) continue;
+      for (const coin of c.coins) if (!coin.collected) drawCoin(coin);
+      for (const pu of c.powerups) if (!pu.collected) drawPowerup(pu);
+      for (const en of c.enemies) if (en.alive || en.squish > 0) drawEnemy(en, c.biome);
+      for (const npc of c.npcs) drawNpc(npc);
+      if (c.boss) drawBoss(c.boss);
+      for (const hz of (c.hazards || [])) {
+        if (hz.exploded) continue;
+        if (hz.type === 'mine') drawMine(hz);
+        else if (hz.type === 'bomb' && hz.alive) drawBomb(hz);
+      }
+    }
+    if (companion) drawCompanion(companion);
+
+    drawMeteors();
+    drawExplosionEffects();
+
+    // player
+    if (powerups.invincible > 0) {
+      ctx.save();
+      ctx.globalAlpha = 0.35 + 0.25 * Math.sin(frameCount * 0.3);
+      ctx.fillStyle = '#FFD700';
+      ctx.beginPath();
+      ctx.arc(player.x + player.width / 2 - camera.x, player.y + player.height / 2 - camera.y, 30, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    if (powerups.shield) {
+      ctx.save();
+      ctx.strokeStyle = '#4FC3F7';
+      ctx.lineWidth = 3;
+      ctx.globalAlpha = 0.8;
+      ctx.beginPath();
+      ctx.arc(player.x + player.width / 2 - camera.x, player.y + player.height / 2 - camera.y, 26, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    drawPlayerShadow(player.x, player.y, player.width, GROUND_TOP_Y);
+    const flashing = player.invTimer > 0 && Math.floor(frameCount / 4) % 2 === 0;
+    if (!flashing) drawSprite(currentFrame(), player.x, player.y, player.width, player.height, player.facing, player.squashX, player.squashY);
+
+    if (DEBUG_PHYSICS) drawDebugPhysicsOverlay();
+
+    // particles
+    for (const s of particles) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(s.life, 0);
+      ctx.fillStyle = s.color;
+      ctx.beginPath();
+      ctx.arc(s.x - camera.x, s.y - camera.y, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // floating text
+    for (const ft of floatingTexts) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(ft.life, 0);
+      ctx.fillStyle = ft.color;
+      ctx.font = 'bold 14px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(ft.text, ft.x - camera.x, ft.y - camera.y);
+      ctx.restore();
+    }
+
+    // sandstorm fog overlay
+    if (curBiome.key === 'desert') {
+      for (const c of chunks) {
+        if (c.event === 'sandstorm' && c.eventTriggered && player.x >= c.startX && player.x <= c.sandstormUntilX) {
+          ctx.save();
+          ctx.globalAlpha = 0.28;
+          ctx.fillStyle = '#EDC373';
+          ctx.fillRect(0, 0, W, H);
+          ctx.restore();
+        }
+      }
+    }
+
+    ctx.restore();
+
+    // hit flash overlay (screen-space, not shaken)
+    if (hitFlash > 0) {
+      ctx.save();
+      ctx.globalAlpha = (hitFlash / 10) * 0.35;
+      ctx.fillStyle = '#FF1744';
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+    }
+  }
+
+  // Debug overlay (F3) — visualizes the player collision box, the two feet
+  // ground-support sample points (green = supported, red = over a gap), nearby
+  // platform collision rects, and current grounded/velocity/dash state. Useful
+  // for confirming that sprinting doesn't bypass gap detection.
+  function drawDebugPhysicsOverlay() {
+    ctx.save();
+    ctx.strokeStyle = player.onGround ? '#4CAF50' : '#FF5252';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(player.x - camera.x, player.y - camera.y, player.width, player.height);
+
+    const feetY = player.y + player.height;
+    const leftX = player.x + 4;
+    const rightX = player.x + player.width - 4;
+    const leftSolid = isSolidGroundAt(leftX);
+    const rightSolid = isSolidGroundAt(rightX);
+    for (const pt of [[leftX, leftSolid], [rightX, rightSolid]]) {
+      ctx.fillStyle = pt[1] ? '#4CAF50' : '#FF5252';
+      ctx.beginPath();
+      ctx.arc(pt[0] - camera.x, feetY - camera.y, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.strokeStyle = 'rgba(66,165,245,0.9)';
+    ctx.lineWidth = 1.5;
+    for (const c of chunks) {
+      if (c.startX > player.x + 400 || c.endX < player.x - 400) continue;
+      for (const p of c.platforms) ctx.strokeRect(p.x - camera.x, p.y - camera.y, p.width, p.height);
+    }
+    ctx.restore();
+
+    ctx.save();
+    ctx.font = 'bold 12px monospace';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillRect(8, 8, 190, 76);
+    ctx.fillStyle = '#FFEB3B';
+    ctx.fillText(`Grounded: ${player.onGround}`, 16, 24);
+    ctx.fillText(`Velocity X: ${player.vx.toFixed(2)}`, 16, 40);
+    ctx.fillText(`Velocity Y: ${player.vy.toFixed(2)}`, 16, 56);
+    ctx.fillText(`Dashing: ${player.dashTimer > 0}`, 16, 72);
+    ctx.fillText(`F3 to toggle debug`, 16, 78 + 6);
+    ctx.restore();
+  }
+
+  function loop() {
+    if (gamePhase === 'playing') {
+      if (!journalOpen && !paused) update();
+      if (running) draw();
+    } else {
+      if (!journalOpen) {
+        if (gamePhase === 'cinematic') updateCinematic();
+        else if (gamePhase === 'menu') updateMenuScene();
+      }
+      if (running) draw();
+      if (!journalOpen && gamePhase !== 'boot' && gamePhase !== 'loading') drawIntroOverlay();
+    }
+    requestAnimationFrame(loop);
+  }
+
+  running = false;
+  beginBoot();
+  loop();
+})();
+</script>
+</body>
+</html>
